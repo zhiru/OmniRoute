@@ -7,6 +7,7 @@ vi.mock("next-intl", () => ({
   useLocale: () => "en",
   useTranslations: () => (key: string, values?: Record<string, unknown>) => {
     const labels: Record<string, string> = {
+      itemActions: "Actions",
       codexQuotaPools: "Codex quota pools",
       codexPoolAvailable: "Available",
       codexPoolPartiallyLimited: "Partially limited",
@@ -106,7 +107,7 @@ describe("ConnectionRow Codex account pool", () => {
     });
 
     expect(container.textContent).not.toContain("Codex quota pools");
-    expect(container.querySelector("button[title='edit']")).toBeNull();
+    expect(container.querySelector("button[aria-label='edit']")).toBeNull();
     const disclosure = container.querySelector(
       "button[aria-controls]:not([aria-haspopup])"
     ) as HTMLButtonElement;
@@ -119,14 +120,14 @@ describe("ConnectionRow Codex account pool", () => {
     expect(container.textContent).not.toContain("Spark");
     expect(container.textContent).not.toContain("codex-parent-id");
     act(() =>
-      (container.querySelector("button[aria-haspopup='dialog']") as HTMLButtonElement).click()
+      (container.querySelector("button[aria-label='Actions']") as HTMLButtonElement).click()
     );
-    expect(document.querySelectorAll("button[title='edit']")).toHaveLength(1);
-    expect(document.querySelectorAll("button[title='delete']")).toHaveLength(1);
+    expect(document.querySelectorAll("button[aria-label='edit']")).toHaveLength(1);
+    expect(document.querySelectorAll("button[aria-label='delete']")).toHaveLength(1);
 
     act(() => {
-      (document.querySelector("button[title='edit']") as HTMLButtonElement).click();
-      (document.querySelector("button[title='delete']") as HTMLButtonElement).click();
+      (document.querySelector("button[aria-label='edit']") as HTMLButtonElement).click();
+      (document.querySelector("button[aria-label='delete']") as HTMLButtonElement).click();
     });
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onDelete).toHaveBeenCalledTimes(1);

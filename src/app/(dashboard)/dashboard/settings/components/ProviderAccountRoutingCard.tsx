@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Input } from "@/shared/components";
+import { NumberInput } from "@/shared/components";
+import { fieldNumber, fieldText } from "./numberFieldText";
 import { useTranslations } from "next-intl";
 import { SearchableSelect } from "@omniroute/ui-kit/searchable-select";
 import { ACCOUNT_FALLBACK_STRATEGY_VALUES } from "@/shared/constants/routingStrategies";
@@ -152,15 +153,16 @@ export default function ProviderAccountRoutingCard({ providerKey, connectionCoun
           />
         </div>
         {strategy === "round-robin" && (
-          <Input
+          <NumberInput
             label={t("stickyLimit")}
-            type="number"
             min={1}
             max={1000}
             disabled={busy}
-            value={stickyLimit || "3"}
-            onChange={(e) => setStickyLimit(e.target.value)}
-            onBlur={() => save(strategy, stickyLimit).catch(console.error)}
+            value={fieldNumber(stickyLimit || "3")}
+            onValueChange={(value) => setStickyLimit(fieldText(value))}
+            onValueCommit={(value) =>
+              save(strategy, stickyLimit === "" ? "" : fieldText(value)).catch(console.error)
+            }
           />
         )}
       </div>

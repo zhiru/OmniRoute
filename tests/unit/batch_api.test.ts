@@ -1188,8 +1188,17 @@ test("File metadata helpers do not load content blobs", async () => {
 });
 
 test("Batch dispatches to embeddings handler for /v1/embeddings URL", async () => {
-  initBatchProcessor();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    Response.json({ error: { message: "Mock embedding provider failure" } }, { status: 400 });
   try {
+    await createProviderConnection({
+      provider: "mistral",
+      authType: "apikey",
+      name: "Mock Mistral Embeddings",
+      apiKey: "sk-mock-mistral-embeddings",
+      isActive: true,
+    });
     const batchItems = [
       JSON.stringify({
         custom_id: "embed-request-1",
@@ -1214,39 +1223,21 @@ test("Batch dispatches to embeddings handler for /v1/embeddings URL", async () =
       apiKeyId: null,
     });
 
-    let maxAttempts = 20;
-    let currentBatch = getBatch(batch.id);
-    while (
-      maxAttempts > 0 &&
-      currentBatch?.status !== "completed" &&
-      currentBatch?.status !== "failed"
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      currentBatch = getBatch(batch.id);
-      maxAttempts--;
-    }
+    await processPendingBatches();
+    await waitForAllBatches();
 
-    assert.ok(
-      currentBatch?.status === "completed" || currentBatch?.status === "failed",
-      "Batch should reach a terminal state"
-    );
+    const currentBatch = getBatch(batch.id);
+    assert.strictEqual(currentBatch?.status, "completed");
     assert.strictEqual(currentBatch?.requestCountsTotal, 1);
 
-    // Verify the batch item was dispatched to the embeddings handler, not the chat handler.
-    // The chat handler would return errors about missing "messages", "Missing model", etc.
-    // The embeddings handler returns errors about missing credentials or invalid embedding models.
-    const outputFileId = currentBatch?.outputFileId || currentBatch?.errorFileId;
-    assert.ok(outputFileId, "Should have an output or error file");
-    const outputContent = getFileContent(outputFileId!);
-    assert.ok(outputContent, "Output file should have content");
+    assert.ok(currentBatch?.errorFileId, "Should have an error file");
+    const outputContent = getFileContent(currentBatch.errorFileId);
+    assert.ok(outputContent, "Error file should have content");
     const result = JSON.parse(outputContent.toString());
-    const errorMsg = result.response?.body?.error?.message || "";
-    assert.ok(
-      !errorMsg.includes("messages") && !errorMsg.includes("Missing model"),
-      `Error should not be a chat-specific error. Got: ${errorMsg}`
-    );
+    assert.strictEqual(result.response.status_code, 400);
+    assert.match(result.response.body.error.message, /Mock embedding provider failure/);
   } finally {
-    stopBatchProcessor();
+    globalThis.fetch = originalFetch;
   }
 });
 

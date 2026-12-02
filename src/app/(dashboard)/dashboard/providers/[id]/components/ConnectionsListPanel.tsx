@@ -23,18 +23,22 @@ import {
 } from "@/shared/components";
 import { pickDisplayValue } from "@/shared/utils/maskEmail";
 import { readBooleanToggle, providerCountText, providerText } from "../providerPageHelpers";
-import { compareTr } from "@/shared/utils/turkishText";
 import type { CodexGlobalServiceMode } from "@/lib/providers/codexFastTier";
 import { supportsProviderQuota } from "@/shared/utils/providerQuotaVisibility";
 import type { ConnectionDeleteConfirmState } from "../hooks/useConnectionDeleteConfirm";
 import type { QuotaRefreshState } from "../hooks/providerQuotaRefresh";
 import type { ProviderQuotaCacheEntry } from "../hooks/useProviderQuota";
-import { filterConnectionsByQuery } from "../connectionsSearchFilter";
+import { countVerificationRequired, VERIFICATION_REQUIRED_FILTER } from "../connectionHealthFilter";
 import {
-  countVerificationRequired,
-  matchesHealthFilter,
-  VERIFICATION_REQUIRED_FILTER,
-} from "../connectionHealthFilter";
+  applyConnectionRangeSelection,
+  buildConnectionListView,
+  CONNECTION_LIST_SORTS,
+  CONNECTION_SORT_LABELS,
+  DEFAULT_CONNECTION_LIST_SORT,
+  isConnectionListSort,
+  priorityNeighbor,
+  type ConnectionListSort,
+} from "../connectionListSelection";
 
 /** Rows with no explicit Codex refresh outcome yet (stable reference across renders). */
 const NO_QUOTA_REFRESH_STATES: Readonly<Record<string, QuotaRefreshState>> = {};
@@ -44,7 +48,7 @@ type ConnectionsListPanelProps = {
   providerId: string;
   isCcCompatible: boolean;
   isOAuth: boolean;
-  codexGlobalServiceMode: CodexGlobalServiceMode | string;
+  codexGlobalServiceMode: CodexGlobalServiceMode;
   selectedIds: Set<string>;
   batchUpdating: string | null;
   batchRetesting: boolean;
@@ -81,6 +85,7 @@ type ConnectionsListPanelProps = {
   handleToggleCodexPaidCredits: (id: string, enabled: boolean) => void;
   canAutoSync?: boolean;
   handleToggleConnectionAutoSync?: (connectionId: string, enabled: boolean) => void;
+  handleToggleConnectionHealthCheck?: (connectionId: string, enabled: boolean) => void;
   handleToggleCliproxyapiMode: (id: string, enabled: boolean) => void;
   handleSetUpstreamProxyMode: (
     mode: "native" | "cliproxyapi" | "dario" | "fallback",
@@ -126,6 +131,42 @@ function quotaVisibilityHandler(
   return supported ? (visible: boolean) => toggle(connectionId, visible) : undefined;
 }
 
+// Extracted so the two ConnectionRow render sites don't each add a ternary decision point.
+function healthCheckToggleHandler(
+  toggle: ((connectionId: string, enabled: boolean) => void) | undefined,
+  connectionId: string
+) {
+  return toggle ? (enabled: boolean) => toggle(connectionId, enabled) : undefined;
+}
+
+function ConnectionSortControl({
+  value,
+  label,
+  options,
+  onSort,
+}: {
+  value: ConnectionListSort;
+  label: string;
+  options: { value: string; label: string }[];
+  onSort: (next: ConnectionListSort) => void;
+}) {
+  return (
+    <Select
+      native
+      nativeSize="sm"
+      aria-label={label}
+      value={value}
+      options={options}
+      onChange={(event) => {
+        const next = event.target.value;
+        if (isConnectionListSort(next)) onSort(next);
+      }}
+      className="w-full sm:w-auto sm:min-w-[9.5rem]"
+      selectClassName="text-xs"
+    />
+  );
+}
+
 // #7643 — extracted so the two ConnectionRow render call sites (already
 // oversized map callbacks) don't each pick up a new `||` decision point.
 function resolveConnProxyField(
@@ -134,6 +175,26 @@ function resolveConnProxyField(
   field: "host" | "name"
 ): string | null {
   return connProxyMap[connId]?.proxy?.[field] || null;
+}
+
+function ConnectionRowsLayout({
+  collection,
+  empty,
+  className,
+  children,
+}: {
+  collection?: Pick<React.ComponentProps<typeof CollectionLayout>, "view" | "columns" | "headers">;
+  empty?: boolean;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (collection)
+    return (
+      <CollectionLayout {...collection} empty={empty}>
+        {children}
+      </CollectionLayout>
+    );
+  return <div className={className}>{children}</div>;
 }
 
 export default function ConnectionsListPanel({
@@ -172,6 +233,7 @@ export default function ConnectionsListPanel({
   handleToggleClaudeExtraUsage,
   handleToggleCodexPaidCredits,
   handleToggleConnectionAutoSync,
+  handleToggleConnectionHealthCheck,
   handleToggleCliproxyapiMode,
   handleSetUpstreamProxyMode,
   upstreamProxyMode,
@@ -185,7 +247,6 @@ export default function ConnectionsListPanel({
   handleBatchSetActive,
   handleBatchDeleteOpenModal,
   handleBatchRetest,
-  handleToggleSelectOne,
   handleToggleSelectAll,
   handleDistributeProxies,
   cpaProviderEnabled,
@@ -208,14 +269,12 @@ export default function ConnectionsListPanel({
   const [viewMode, setViewMode] = useState<CollectionView>("list");
   const [pageSize, setPageSize] = useState<CollectionPageSize>(PAGE_SIZE);
   const [columns, setColumns] = useState(3);
-  const [sortOrder, setSortOrder] = useState("priority");
   const effectivePageSize =
     providerId === "codex"
       ? pageSize === "all"
         ? Math.max(1, connections.length)
         : pageSize
       : PAGE_SIZE;
-  const RowsLayout = providerId === "codex" ? CollectionLayout : "div";
   const layoutProps = {
     view: viewMode,
     columns,
@@ -226,13 +285,63 @@ export default function ConnectionsListPanel({
       providerText(t, "itemActions", "Actions"),
     ],
   };
-  const sorted = [...connections].sort((a, b) =>
-    sortOrder === "name" && providerId === "codex"
-      ? String(a.name || a.email || a.id).localeCompare(String(b.name || b.email || b.id))
-      : (a.priority || 0) - (b.priority || 0)
+  const [connectionSort, setConnectionSort] = React.useState<ConnectionListSort>(
+    DEFAULT_CONNECTION_LIST_SORT
   );
+  const selectionAnchorRef = React.useRef<string | null>(null);
+  const resetCreditFilter = healthFilter === "reset_credits";
+  const view = buildConnectionListView(connections, {
+    sort: connectionSort,
+    healthFilter: healthFilter === "inactive" || resetCreditFilter ? "all" : healthFilter,
+    filter: (connection) => {
+      if (healthFilter === "inactive") return connection.isActive === false;
+      if (resetCreditFilter)
+        return (quotaByConnectionId[connection.id]?.bankedResetCredits ?? 0) > 0;
+      return true;
+    },
+    query: accountSearch,
+    page,
+    pageSize: effectivePageSize,
+  });
+  const { filtered, pageItems, pageGroups, grouped } = view;
   const quotaSupported = supportsProviderQuota(providerId);
-  const hasAnyTag = sorted.some((c) => c.providerSpecificData?.tag as string | undefined);
+  const visibleIds = view.visibleItems.flatMap((row) => (row.id ? [row.id] : []));
+  const toggleVisibleRow =
+    (id: string | undefined) => (action: { checked: boolean; shiftKey: boolean }) => {
+      if (!id) return;
+      setSelectedIds(
+        (prev) =>
+          new Set(
+            applyConnectionRangeSelection(visibleIds, prev, {
+              id,
+              anchorId: selectionAnchorRef.current,
+              checked: action.checked,
+              shiftKey: action.shiftKey,
+            })
+          )
+      );
+      selectionAnchorRef.current = id;
+    };
+  const applyConnectionSort = (next: ConnectionListSort) => {
+    if (next === connectionSort) return;
+    setConnectionSort(next);
+    setPage(0);
+  };
+  const forgetSelectionAnchor = () => {
+    selectionAnchorRef.current = null;
+  };
+  const sortOptions = CONNECTION_LIST_SORTS.map((sort) => {
+    const copy = CONNECTION_SORT_LABELS[sort];
+    return { value: sort, label: t(copy.key, copy.fallback) };
+  });
+  const sortControl = (
+    <ConnectionSortControl
+      value={connectionSort}
+      label={t("connectionSortLabel", "Sort")}
+      options={sortOptions}
+      onSort={applyConnectionSort}
+    />
+  );
   const allSelected = selectedIds.size === connections.length && connections.length > 0;
   const someSelected = selectedIds.size > 0 && selectedIds.size < connections.length;
   const bulkBusy = batchUpdating !== null || batchRetesting || batchDeleting || batchTesting;
@@ -246,7 +355,7 @@ export default function ConnectionsListPanel({
         disabled={bulkBusy && batchUpdating !== "activate"}
         onClick={() => handleBatchSetActive(true)}
       >
-        {t("batchActivateSelected")}
+        {t("batchActivateSelected", { count: selectedIds.size })}
       </Button>
       <Button
         variant="secondary"
@@ -256,7 +365,7 @@ export default function ConnectionsListPanel({
         disabled={bulkBusy && batchUpdating !== "deactivate"}
         onClick={() => handleBatchSetActive(false)}
       >
-        {t("batchDeactivateSelected")}
+        {t("batchDeactivateSelected", { count: selectedIds.size })}
       </Button>
       <Button
         variant="secondary"
@@ -281,7 +390,7 @@ export default function ConnectionsListPanel({
     </ActionBar>
   );
 
-  const verificationRequiredCount = countVerificationRequired(sorted);
+  const verificationRequiredCount = countVerificationRequired(view.sorted);
   const STATUS_FILTER_OPTIONS = [
     { value: "all", label: t("filterAll", "All") },
     { value: "active", label: t("filterActive", "Active") },
@@ -310,23 +419,10 @@ export default function ConnectionsListPanel({
         ]
       : []),
   ];
-  const healthFiltered =
-    healthFilter === "all"
-      ? sorted
-      : sorted.filter((c) => {
-          if (healthFilter === "inactive") return c.isActive === false;
-          if (healthFilter === "reset_credits")
-            return (quotaByConnectionId[c.id]?.bankedResetCredits ?? 0) > 0;
-          return matchesHealthFilter(c, healthFilter);
-        });
-  // #7937 — substring search over id/tag/name/email, applied across the FULL
-  // in-memory list (not just the current page).
-  const filtered = filterConnectionsByQuery(accountSearch, healthFiltered);
-
-  const totalFilteredPages = Math.max(1, Math.ceil(filtered.length / effectivePageSize));
-  const clampedPage = Math.min(page, totalFilteredPages - 1);
-  const pageStart = clampedPage * effectivePageSize;
-  const pageEnd = pageStart + effectivePageSize;
+  const totalFilteredPages = view.totalPages;
+  const clampedPage = view.clampedPage;
+  const pageStart = view.pageStart;
+  const pageEnd = view.pageEnd;
 
   const accountSearchInput = (
     <Input
@@ -357,6 +453,7 @@ export default function ConnectionsListPanel({
         setHealthFilter(v);
         setPage(0);
         setSelectedIds(new Set());
+        forgetSelectionAnchor();
       }}
     />
   );
@@ -367,21 +464,6 @@ export default function ConnectionsListPanel({
       onChange={setViewMode}
       columns={columns}
       onColumnsChange={setColumns}
-    />
-  );
-  const sortControl = providerId === "codex" && (
-    <Select
-      compact
-      label={providerText(t, "accountSort", "Sort accounts")}
-      value={sortOrder}
-      onChange={(e) => {
-        setSortOrder(e.target.value);
-        setPage(0);
-      }}
-      options={[
-        { value: "priority", label: providerText(t, "sortPriority", "Priority") },
-        { value: "name", label: providerText(t, "sortName", "Name") },
-      ]}
     />
   );
   const searchToolbar = providerId === "codex" && (
@@ -395,7 +477,10 @@ export default function ConnectionsListPanel({
           {filterPills}
         </div>
       </details>
-      {listControls}
+      <div className="flex flex-wrap items-center gap-2">
+        {sortControl}
+        {listControls}
+      </div>
     </div>
   );
 
@@ -441,8 +526,8 @@ export default function ConnectionsListPanel({
       </div>
     ) : null;
 
-  if (!hasAnyTag) {
-    const pageConnections = filtered.slice(pageStart, pageEnd);
+  if (!grouped) {
+    const pageConnections = pageItems;
     const allSelectedPage =
       pageConnections.length > 0 && pageConnections.every((c) => selectedIds.has(c.id));
     const someSelectedPage = pageConnections.some((c) => selectedIds.has(c.id));
@@ -455,6 +540,7 @@ export default function ConnectionsListPanel({
               checked={allSelectedPage}
               indeterminate={someSelectedPage && !allSelectedPage}
               onChange={() => {
+                forgetSelectionAnchor();
                 if (allSelectedPage) {
                   const toRemove = new Set(pageConnections.map((c) => c.id));
                   setSelectedIds((prev) => {
@@ -505,14 +591,13 @@ export default function ConnectionsListPanel({
 
           <div className="flex flex-wrap items-center gap-3">
             {bulkActions}
-            {sortControl}
+            {providerId !== "codex" && sortControl}
           </div>
         </div>
         {paginationBar}
-        <RowsLayout
-          {...(providerId === "codex"
-            ? { ...layoutProps, empty: pageConnections.length === 0 }
-            : {})}
+        <ConnectionRowsLayout
+          collection={providerId === "codex" ? layoutProps : undefined}
+          empty={pageConnections.length === 0}
           className="flex flex-col divide-y divide-border border border-t-0 border-border rounded-b-lg overflow-hidden"
         >
           {pageConnections.length === 0 ? (
@@ -528,12 +613,19 @@ export default function ConnectionsListPanel({
                 isOAuth={conn.authType === "oauth"}
                 isClaude={providerId === "claude"}
                 codexGlobalServiceMode={codexGlobalServiceMode}
-                isFirst={sortOrder !== "priority" || index === 0}
-                isLast={sortOrder !== "priority" || index === pageConnections.length - 1}
+                isFirst={(providerId === "codex" && connectionSort !== "priority") || index === 0}
+                isLast={
+                  (providerId === "codex" && connectionSort !== "priority") ||
+                  index === pageConnections.length - 1
+                }
                 isSelected={selectedIds.has(conn.id)}
-                onToggleSelect={() => handleToggleSelectOne(conn.id)}
-                onMoveUp={() => handleSwapPriority(conn, sorted[index - 1])}
-                onMoveDown={() => handleSwapPriority(conn, sorted[index + 1])}
+                onToggleSelect={toggleVisibleRow(conn.id)}
+                onMoveUp={() =>
+                  handleSwapPriority(conn, priorityNeighbor(connections, conn.id, -1))
+                }
+                onMoveDown={() =>
+                  handleSwapPriority(conn, priorityNeighbor(connections, conn.id, 1))
+                }
                 onToggleActive={(isActive) => handleUpdateConnectionStatus(conn.id, isActive)}
                 onToggleRateLimit={(enabled) => handleToggleRateLimit(conn.id, enabled)}
                 onToggleQuotaVisibility={quotaVisibilityHandler(
@@ -552,6 +644,10 @@ export default function ConnectionsListPanel({
                     ? (enabled) => handleToggleConnectionAutoSync(conn.id, enabled)
                     : undefined
                 }
+                onToggleHealthCheck={healthCheckToggleHandler(
+                  handleToggleConnectionHealthCheck,
+                  conn.id
+                )}
                 isCodex={providerId === "codex" || providerId === "codex-app-server"}
                 isCcCompatible={isCcCompatible}
                 cliproxyapiEnabled={cpaProviderEnabled}
@@ -621,36 +717,11 @@ export default function ConnectionsListPanel({
               />
             ))
           )}
-        </RowsLayout>
+        </ConnectionRowsLayout>
         {providerId !== "codex" && paginationBar}
       </>
     );
   }
-
-  // Build ordered tag groups: untagged first, then alphabetically. Group
-  // ordering + per-tag totals come from the FULL filtered set so the tag
-  // order/count stay stable across pages; row rendering below only shows the
-  // slice that belongs to the current page (#7937 — tagged view pagination).
-  const groupMap = new Map<string, ConnectionRowConnection[]>();
-  for (const conn of filtered) {
-    const tag = (conn.providerSpecificData?.tag as string | undefined)?.trim() || "";
-    if (!groupMap.has(tag)) groupMap.set(tag, []);
-    groupMap.get(tag)!.push(conn);
-  }
-  const groupKeys = Array.from(groupMap.keys()).sort((a, b) => {
-    if (a === "") return -1;
-    if (b === "") return 1;
-    return compareTr(a, b);
-  });
-
-  const pageConnectionsTagged = filtered.slice(pageStart, pageEnd);
-  const pagedGroupMap = new Map<string, ConnectionRowConnection[]>();
-  for (const conn of pageConnectionsTagged) {
-    const tag = (conn.providerSpecificData?.tag as string | undefined)?.trim() || "";
-    if (!pagedGroupMap.has(tag)) pagedGroupMap.set(tag, []);
-    pagedGroupMap.get(tag)!.push(conn);
-  }
-  const visibleGroupKeys = groupKeys.filter((tag) => (pagedGroupMap.get(tag)?.length ?? 0) > 0);
 
   return (
     <>
@@ -661,30 +732,31 @@ export default function ConnectionsListPanel({
             <Checkbox
               checked={
                 providerId === "codex"
-                  ? pageConnectionsTagged.length > 0 &&
-                    pageConnectionsTagged.every((c) => selectedIds.has(c.id))
+                  ? pageItems.length > 0 && pageItems.every((c) => selectedIds.has(c.id))
                   : allSelected
               }
               indeterminate={
                 providerId === "codex"
-                  ? pageConnectionsTagged.some((c) => selectedIds.has(c.id)) &&
-                    !pageConnectionsTagged.every((c) => selectedIds.has(c.id))
+                  ? pageItems.some((c) => selectedIds.has(c.id)) &&
+                    !pageItems.every((c) => selectedIds.has(c.id))
                   : someSelected
               }
-              onChange={
-                providerId === "codex"
-                  ? () =>
-                      setSelectedIds((prev) => {
-                        const next = new Set(prev);
-                        const remove = pageConnectionsTagged.every((c) => prev.has(c.id));
-                        for (const c of pageConnectionsTagged) {
-                          if (remove) next.delete(c.id);
-                          else next.add(c.id);
-                        }
-                        return next;
-                      })
-                  : handleToggleSelectAll
-              }
+              onChange={() => {
+                forgetSelectionAnchor();
+                if (providerId === "codex") {
+                  setSelectedIds((prev) => {
+                    const next = new Set(prev);
+                    const remove = pageItems.every((c) => prev.has(c.id));
+                    for (const c of pageItems) {
+                      if (remove) next.delete(c.id);
+                      else next.add(c.id);
+                    }
+                    return next;
+                  });
+                } else {
+                  handleToggleSelectAll();
+                }
+              }}
               label={
                 <span className="text-sm font-medium text-text-muted">
                   {providerId === "codex" && (
@@ -723,15 +795,16 @@ export default function ConnectionsListPanel({
                 removed the duplicate here that rendered simultaneously when nothing
                 was selected. Per-tag groups keep their own scoped button. */}
             {bulkActions}
-            {sortControl}
+            {providerId !== "codex" && sortControl}
           </div>
         </div>
       ) : null}
       {paginationBar}
       <div className="flex flex-col gap-0 border border-t-0 border-border rounded-b-lg overflow-hidden">
-        {visibleGroupKeys.map((tag, gi) => {
-          const groupConns = pagedGroupMap.get(tag)!;
-          const groupTotal = groupMap.get(tag)!.length;
+        {pageGroups.map((group, gi) => {
+          const tag = group.tag;
+          const groupConns = group.rows;
+          const groupTotal = group.total;
           return (
             <div
               key={tag || "__untagged__"}
@@ -740,7 +813,7 @@ export default function ConnectionsListPanel({
               {tag && (
                 <div className="flex items-center gap-2 px-3 pt-2 pb-1">
                   <Icon name="label" size={13} className="text-text-muted/50" />
-                  <span className="text-[11px] font-semibold uppercase tracking-widest text-text-muted/60 select-none">
+                  <span className="ci-eyebrow select-none" data-size="2xs" data-weight="medium">
                     {tag}
                   </span>
                   <div className="flex-1 h-px bg-bg-subtle" />
@@ -751,11 +824,11 @@ export default function ConnectionsListPanel({
                     disabled={batchTesting || !!retestingId}
                     size="sm"
                   />
-                  <span className="text-[10px] text-text-muted/40">{groupTotal}</span>
+                  <span className="text-3xs text-text-muted/40">{groupTotal}</span>
                 </div>
               )}
-              <RowsLayout
-                {...(providerId === "codex" ? layoutProps : {})}
+              <ConnectionRowsLayout
+                collection={providerId === "codex" ? layoutProps : undefined}
                 className="flex flex-col divide-y divide-border"
               >
                 {groupConns.map((conn, index) => (
@@ -766,15 +839,22 @@ export default function ConnectionsListPanel({
                     isOAuth={conn.authType === "oauth"}
                     isClaude={providerId === "claude"}
                     codexGlobalServiceMode={codexGlobalServiceMode}
-                    isFirst={sortOrder !== "priority" || (gi === 0 && index === 0)}
+                    isFirst={
+                      (providerId === "codex" && connectionSort !== "priority") ||
+                      (gi === 0 && index === 0)
+                    }
                     isLast={
-                      sortOrder !== "priority" ||
-                      (gi === visibleGroupKeys.length - 1 && index === groupConns.length - 1)
+                      (providerId === "codex" && connectionSort !== "priority") ||
+                      (gi === pageGroups.length - 1 && index === groupConns.length - 1)
                     }
                     isSelected={selectedIds.has(conn.id)}
-                    onToggleSelect={() => handleToggleSelectOne(conn.id)}
-                    onMoveUp={() => handleSwapPriority(conn, sorted[sorted.indexOf(conn) - 1])}
-                    onMoveDown={() => handleSwapPriority(conn, sorted[sorted.indexOf(conn) + 1])}
+                    onToggleSelect={toggleVisibleRow(conn.id)}
+                    onMoveUp={() =>
+                      handleSwapPriority(conn, priorityNeighbor(connections, conn.id, -1))
+                    }
+                    onMoveDown={() =>
+                      handleSwapPriority(conn, priorityNeighbor(connections, conn.id, 1))
+                    }
                     onToggleActive={(isActive) => handleUpdateConnectionStatus(conn.id, isActive)}
                     onToggleRateLimit={(enabled) => handleToggleRateLimit(conn.id, enabled)}
                     onToggleQuotaVisibility={quotaVisibilityHandler(
@@ -793,6 +873,10 @@ export default function ConnectionsListPanel({
                         ? (enabled) => handleToggleConnectionAutoSync(conn.id, enabled)
                         : undefined
                     }
+                    onToggleHealthCheck={healthCheckToggleHandler(
+                      handleToggleConnectionHealthCheck,
+                      conn.id
+                    )}
                     isCodex={providerId === "codex" || providerId === "codex-app-server"}
                     isCcCompatible={isCcCompatible}
                     cliproxyapiEnabled={cpaProviderEnabled}
@@ -863,7 +947,7 @@ export default function ConnectionsListPanel({
                     onRefreshQuota={() => handleRefreshQuota(conn.id)}
                   />
                 ))}
-              </RowsLayout>
+              </ConnectionRowsLayout>
             </div>
           );
         })}
