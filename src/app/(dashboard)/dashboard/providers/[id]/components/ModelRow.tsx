@@ -20,7 +20,7 @@ import {
 } from "@/shared/utils/modelCatalogSearch";
 import { providerText } from "../providerPageHelpers";
 import { Input as KitInput } from "@omniroute/ui-kit/input";
-import { Button, Checkbox, FilterPills } from "@/shared/components";
+import { Badge, Button, Checkbox, FilterPills } from "@/shared/components";
 import ModelComboBadge from "./ModelComboBadge";
 import ProviderActionsMenu from "./ProviderActionsMenu";
 import ModelCompatPopover from "./ModelCompatPopover";
@@ -55,31 +55,36 @@ export type ModelCompatSavePatch = {
 // ModelSourceBadge
 // ---------------------------------------------------------------------------
 
-function getModelSourceBadgeClass(source?: string): string {
+type ModelSourceBadgeTone = {
+  variant?: "default" | "info" | "success" | "warning";
+  tone?: "chart-3";
+};
+
+function getModelSourceBadgeTone(source?: string): ModelSourceBadgeTone {
   switch (normalizeModelCatalogSource(source)) {
     case "imported":
-      return "border-info/30 bg-info/10 text-info";
+      return { variant: "info" };
     case "custom":
-      return "border-success/30 bg-success/10 text-success";
+      return { variant: "success" };
     case "fallback":
-      return "border-warning/30 bg-warning/10 text-warning";
+      return { variant: "warning" };
     case "alias":
-      return "border-chart-3/30 bg-chart-3/10 text-chart-3-ink";
+      return { tone: "chart-3" };
     case "system":
     default:
-      return "border-border bg-sidebar/70 text-text-muted";
+      return { variant: "default" };
   }
 }
 
 export function ModelSourceBadge({ source }: { source?: string }) {
   return (
-    <span
-      className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${getModelSourceBadgeClass(
-        source
-      )}`}
+    <Badge
+      size="sm"
+      {...getModelSourceBadgeTone(source)}
+      className="shrink-0 whitespace-nowrap uppercase"
     >
       {getModelCatalogSourceLabel(source)}
-    </span>
+    </Badge>
   );
 }
 
@@ -410,7 +415,8 @@ export default function ModelRow({
       </code>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon-2xs"
+        tone="muted"
         icon={copied === `model-${model.id}` ? "check" : "content_copy"}
         onClick={() => onCopy(fullModel, `model-${model.id}`)}
         className={
@@ -477,12 +483,12 @@ export default function ModelRow({
           {onToggleHidden && testStatus === "error" && (
             <Button
               variant="ghost"
-              size="sm"
+              size="2xs"
               icon="block"
               loading={!!togglingHidden}
               onClick={() => onToggleHidden(model.id, true)}
               disabled={togglingHidden}
-              className="h-6 min-h-0 gap-1 rounded px-1 text-[11px] text-error"
+              className="text-error"
               title={providerText(
                 t,
                 "blacklistModelTooltip",
@@ -498,10 +504,19 @@ export default function ModelRow({
           {onTestModel && (
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon-2xs"
+              tone="muted"
               onClick={() => onTestModel(model.id, fullModel)}
               disabled={testingModel}
-              className={`size-6 min-h-6 rounded ${testStatus === "ok" ? "text-success" : testStatus === "quota" ? "text-warning" : testStatus === "error" ? "text-error" : "text-text-muted"}`}
+              className={
+                testStatus === "ok"
+                  ? "text-success"
+                  : testStatus === "quota"
+                    ? "text-warning"
+                    : testStatus === "error"
+                      ? "text-error"
+                      : undefined
+              }
               title={
                 testingModel
                   ? t("testingModel")
@@ -542,11 +557,11 @@ export default function ModelRow({
           {onToggleHidden && (
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon-2xs"
+              tone="muted"
               icon={isHidden ? "visibility_off" : "visibility"}
               onClick={() => onToggleHidden(model.id, !isHidden)}
               disabled={togglingHidden}
-              className="size-6 min-h-6 rounded text-text-muted"
               title={
                 isHidden
                   ? providerText(t, "showModel", "Show model")

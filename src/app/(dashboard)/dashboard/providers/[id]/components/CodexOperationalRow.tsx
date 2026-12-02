@@ -112,7 +112,16 @@ export default function CodexOperationalRow({
   const identity = (
     <div className="flex min-w-0 items-center gap-3">
       {props.onToggleSelect && (
-        <Checkbox checked={props.isSelected} onChange={props.onToggleSelect} aria-label={name} />
+        <Checkbox
+          checked={props.isSelected}
+          onChange={(event) =>
+            props.onToggleSelect?.({
+              checked: event.target.checked,
+              shiftKey: (event.nativeEvent as MouseEvent).shiftKey === true,
+            })
+          }
+          aria-label={name}
+        />
       )}
       <div className="min-w-0">
         <p className="[overflow-wrap:anywhere] text-sm font-semibold" title={name}>
