@@ -48,7 +48,7 @@ type ConnectionsListPanelProps = {
   providerId: string;
   isCcCompatible: boolean;
   isOAuth: boolean;
-  codexGlobalServiceMode: CodexGlobalServiceMode | string;
+  codexGlobalServiceMode: CodexGlobalServiceMode;
   selectedIds: Set<string>;
   batchUpdating: string | null;
   batchRetesting: boolean;
@@ -177,6 +177,26 @@ function resolveConnProxyField(
   return connProxyMap[connId]?.proxy?.[field] || null;
 }
 
+function ConnectionRowsLayout({
+  collection,
+  empty,
+  className,
+  children,
+}: {
+  collection?: Pick<React.ComponentProps<typeof CollectionLayout>, "view" | "columns" | "headers">;
+  empty?: boolean;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (collection)
+    return (
+      <CollectionLayout {...collection} empty={empty}>
+        {children}
+      </CollectionLayout>
+    );
+  return <div className={className}>{children}</div>;
+}
+
 export default function ConnectionsListPanel({
   connections,
   providerId,
@@ -255,7 +275,6 @@ export default function ConnectionsListPanel({
         ? Math.max(1, connections.length)
         : pageSize
       : PAGE_SIZE;
-  const RowsLayout = providerId === "codex" ? CollectionLayout : "div";
   const layoutProps = {
     view: viewMode,
     columns,
@@ -576,10 +595,9 @@ export default function ConnectionsListPanel({
           </div>
         </div>
         {paginationBar}
-        <RowsLayout
-          {...(providerId === "codex"
-            ? { ...layoutProps, empty: pageConnections.length === 0 }
-            : {})}
+        <ConnectionRowsLayout
+          collection={providerId === "codex" ? layoutProps : undefined}
+          empty={pageConnections.length === 0}
           className="flex flex-col divide-y divide-border border border-t-0 border-border rounded-b-lg overflow-hidden"
         >
           {pageConnections.length === 0 ? (
@@ -699,7 +717,7 @@ export default function ConnectionsListPanel({
               />
             ))
           )}
-        </RowsLayout>
+        </ConnectionRowsLayout>
         {providerId !== "codex" && paginationBar}
       </>
     );
@@ -809,8 +827,8 @@ export default function ConnectionsListPanel({
                   <span className="text-3xs text-text-muted/40">{groupTotal}</span>
                 </div>
               )}
-              <RowsLayout
-                {...(providerId === "codex" ? layoutProps : {})}
+              <ConnectionRowsLayout
+                collection={providerId === "codex" ? layoutProps : undefined}
                 className="flex flex-col divide-y divide-border"
               >
                 {groupConns.map((conn, index) => (
@@ -929,7 +947,7 @@ export default function ConnectionsListPanel({
                     onRefreshQuota={() => handleRefreshQuota(conn.id)}
                   />
                 ))}
-              </RowsLayout>
+              </ConnectionRowsLayout>
             </div>
           );
         })}
