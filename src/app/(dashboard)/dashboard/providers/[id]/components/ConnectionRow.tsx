@@ -17,6 +17,7 @@ import ConnectionTestButton from "@/shared/components/ConnectionTestButton";
 import { readCookieExpiresAt } from "@/shared/utils/webCookieExpiry";
 import { useState, useEffect, useRef } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { useDisplayTimeZone } from "@/shared/hooks/useDisplayTimeZone";
 import {
   Badge,
   Button,
@@ -205,6 +206,7 @@ function ConnectionRowContent({
   const isChatGpt = connection.provider === "chatgpt";
   const chatGptRenewsAutomatically = isChatGpt && connection.testStatus === "active";
   const locale = useLocale();
+  const timeZone = useDisplayTimeZone();
   const emailsVisible = useEmailPrivacyStore((s) => s.emailsVisible);
   const displayName = isOAuth
     ? pickDisplayValue(
@@ -353,7 +355,9 @@ function ConnectionRowContent({
   const discoveryCause = discoveryFailed && discoveryState?.cause ? discoveryState.cause : null;
   const discoveryTitle = discoveryFailed
     ? [
-        discoveryState?.at ? new Date(discoveryState.at).toLocaleString(locale) : null,
+        discoveryState?.at
+          ? new Date(discoveryState.at).toLocaleString(locale, { timeZone })
+          : null,
         discoveryCause,
       ]
         .filter(Boolean)
@@ -576,7 +580,9 @@ function ConnectionRowContent({
                 <span
                   className="text-xs text-text-muted"
                   title={
-                    validSync ? new Date(lastSync).toLocaleString(locale) : t("autoSyncNeverSynced")
+                    validSync
+                      ? new Date(lastSync).toLocaleString(locale, { timeZone })
+                      : t("autoSyncNeverSynced")
                   }
                   data-testid="connection-last-model-sync"
                 >
