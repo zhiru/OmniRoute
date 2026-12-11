@@ -29,8 +29,10 @@ test("model card line 2 wraps instead of overflowing into the next card", () => 
 });
 
 test("the action group stays within the card when Blacklist and Compatibility are both visible", () => {
+  // In the fork the group's default (non-Codex-card) classes are the ternary's else branch,
+  // and its actions sit inside ProviderActionsMenu (a no-op wrapper outside Codex).
   const actionGroup = source.match(
-    /<div className="([^"]+)">\s*\{onToggleHidden && testStatus === "error" && \(/
+    /:\s*"([^"]+)"\s*\}\s*>\s*<ProviderActionsMenu[^>]*>\s*\{onToggleHidden && testStatus === "error" && \(/
   )?.[1];
   assert.ok(actionGroup, "the model action group must be present");
   const utilities = actionGroup.split(/\s+/);

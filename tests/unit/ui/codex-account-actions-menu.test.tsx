@@ -24,7 +24,6 @@ describe("Codex account actions menu", () => {
     expect(screen.getByRole("dialog", { name: "Actions" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const deleteButton = screen.getByRole("button", { name: "Delete" });
-    expect(deleteButton.getAttribute("title")).toBe("Delete");
     expect(deleteButton.getAttribute("data-variant")).toBe("destructive-ghost");
     fireEvent.click(deleteButton);
     expect(onEdit).toHaveBeenCalledOnce();

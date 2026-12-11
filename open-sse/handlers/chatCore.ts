@@ -106,7 +106,11 @@ import {
   resolveRequestMemoryOwnerId,
   runMemoryExtractionGate,
 } from "./chatCore/memoryExtraction.ts";
-import { checkResourcePressureGuard } from "../utils/resourcePressure.ts";
+import { resolveRequestPriorityClass } from "../utils/requestPriority.ts";
+import {
+  checkResourcePressureGuard,
+  recordBackgroundPressureShed,
+} from "../utils/resourcePressure.ts";
 import { normalizeHeaders } from "../utils/headers.ts";
 import { resolveChatCoreRequestFormat } from "./chatCore/requestFormat.ts";
 import { getRegisteredDotHooshModelResolver } from "../utils/registeredDotHooshModelResolver.ts";
@@ -114,6 +118,10 @@ import { resolveChatCoreTargetFormat } from "./chatCore/targetFormat.ts";
 import { resolveOmniGlyphTransport } from "../services/compression/imageTransportPolicy.ts";
 import { usesClaudeBridge } from "./chatCore/agentRouterProtocol.ts";
 import { normalizeUpstreamRequestParams } from "./chatCore/upstreamRequestParams.ts";
+import {
+  getComboFirstOutputHook,
+  shouldStreamUpstreamForFirstOutput,
+} from "../services/combo/nonStreamFirstOutput.ts";
 import { injectSystemPromptPreTranslation } from "../services/systemPrompt.ts";
 import { takeUpstreamOnlyMarker } from "../services/combo/requestPersistence.ts";
 import { applyCustomSystemPrompt } from "./chatCore/customSystemPrompt.ts";
@@ -128,7 +136,13 @@ import { resolveAgentGoalPolicy } from "../utils/agentGoalPolicy.ts";
 import { createChatStreamController } from "./chatCore/chatStreamController.ts";
 import * as streamFailure from "../utils/streamFailureFinalization.ts";
 import { normalizeUsage } from "../utils/usageTracking.ts";
-import { refreshWithRetry, runWithOnPersist, runWithCasGuard } from "../services/tokenRefresh.ts";
+import {
+  refreshWithRetry,
+  runWithOnPersist,
+  runWithCasGuard,
+  isUnrecoverableRefreshError,
+} from "../services/tokenRefresh.ts";
+import { wasRefreshTokenRotated } from "../services/refreshSerializer.ts";
 import { createRequestLogger } from "../utils/requestLogger.ts";
 import { createPreparedRequestLogger } from "../utils/providerRequestLogging.ts";
 import { summarizeToolSources } from "../utils/toolSources.ts";
@@ -285,6 +299,10 @@ import {
 import {
   normalizeGeminiPromptCacheMode,
   shouldPreserveCacheControl,
+  clientSentHonoredCacheControl,
+  claimCacheControlDropWarning,
+  countCacheControlMarkers,
+  providerHonorsOpenAIFormatCacheControl,
   resolveConnectionCacheOverride,
 } from "../utils/cacheControlPolicy.ts";
 import { getCachedSettings } from "@/lib/db/readCache";
@@ -384,6 +402,17 @@ import { incrementTokenUsage, isTpmExhausted } from "../services/geminiRateLimit
  */
 type VideoBridgeLogParam = { observed: boolean; redaction: VideoBridgeLogRedactionEntry[] } | null;
 
+function checkDirectChatPressure() {
+  try {
+    const priority = resolveRequestPriorityClass();
+    const guard = checkResourcePressureGuard(priority);
+    if (guard && priority === "background") recordBackgroundPressureShed();
+    return guard;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Core chat handler - shared between SSE and Worker
  * Returns { success, response, status, error } for caller to handle fallback
@@ -434,9 +463,40 @@ export async function handleChatCore(args: Parameters<typeof handleChatCoreInner
   });
 }
 
+// Index of the first message whose content[] holds a null entry, or -1. The translators read
+// `part.type` off every entry, so a null one throws a TypeError that surfaces as a 500.
+function indexOfMessageWithNullContentPart(body: unknown): number {
+  const messages = (body as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(messages)) return -1;
+  return messages.findIndex(
+    (message) =>
+      Array.isArray(message?.content) &&
+      message.content.some((part: unknown) => part === null || part === undefined)
+  );
+}
+
 async function readLatestRefreshToken(connectionId: string): Promise<string | null> {
   const latest = await getProviderConnectionById(connectionId);
   return typeof latest?.refreshToken === "string" ? latest.refreshToken : null;
+}
+
+// Path of the first assistant tool_call whose function.name is present but not a string, or null.
+// The translators call string methods on the name, so a number or object throws a TypeError that
+// surfaces as a 500. A missing or null name keeps its old handling (the translators skip it).
+function findNonStringToolCallName(body: unknown): string | null {
+  const messages = (body as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(messages)) return null;
+  for (let m = 0; m < messages.length; m++) {
+    const toolCalls = messages[m]?.tool_calls;
+    if (!Array.isArray(toolCalls)) continue;
+    for (let t = 0; t < toolCalls.length; t++) {
+      const name = toolCalls[t]?.function?.name;
+      if (name != null && typeof name !== "string") {
+        return `messages[${m}].tool_calls[${t}].function.name`;
+      }
+    }
+  }
+  return null;
 }
 
 function adoptRefreshedCodexCredentials({
@@ -563,14 +623,8 @@ async function handleChatCoreInner({
     getCanonicalLockProvider(String(provider)),
     resilienceSettings
   );
-  if (!skipResourcePressureGuard) {
-    try {
-      const pressureGuard = checkResourcePressureGuard();
-      if (pressureGuard) return pressureGuard;
-    } catch {
-      /* fail open */
-    }
-  }
+  const pressureGuard = skipResourcePressureGuard ? null : checkDirectChatPressure();
+  if (pressureGuard) return pressureGuard;
   // Per-request model-routing metadata (first extracted slice of the request-setup phase).
   const { apiFormat, customModelTargetFormat, requestedModel } = resolveChatCoreRequestSetup(
     modelInfo,
@@ -785,8 +839,23 @@ async function handleChatCoreInner({
     responsesInputItems
   );
 
+  // A client error, not a server one: answer 400 as chat.ts does for a non-object message (#12643).
+  const nullPartMessage = indexOfMessageWithNullContentPart(body);
+  if (nullPartMessage !== -1) {
+    return createErrorResult(
+      HTTP_STATUS.BAD_REQUEST,
+      `messages[${nullPartMessage}].content: Expected an array of objects, received null`
+    );
+  }
+
   const requestedLifecycleError = checkLifecycle(provider, model, log);
   if (requestedLifecycleError) return requestedLifecycleError;
+
+  // A client error, not a server one: answer 400 instead of letting the translator throw a TypeError.
+  const badToolCallName = findNonStringToolCallName(body);
+  if (badToolCallName) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, `${badToolCallName}: Expected a string`);
+  }
 
   // Check for bypass patterns (warmup, skip) - return fake response
   const bypassResponse = handleBypassRequest(body, model, userAgent);
@@ -2410,8 +2479,20 @@ async function handleChatCoreInner({
   // / an empty body. Force the upstream request to stream even when the client
   // wants JSON; the non-streaming branch below accumulates the SSE and converts
   // it back to JSON (same mechanism already used for Claude-Code-compatible
-  // providers via isClaudeCodeCompatible).
-  const upstreamStream = stream || isClaudeCodeCompatible || providerRequiresStreaming;
+  // providers via isClaudeCodeCompatible). A non-streamed combo target streams too, so its
+  // first output can stop the per-target timer (combo/nonStreamFirstOutput.ts).
+  const comboFirstOutput = getComboFirstOutputHook(clientRawRequest);
+  // Each account attempt of a combo target passes here: a replacement attempt after the previous
+  // account already produced output is held to the target budget again.
+  comboFirstOutput?.onAttemptStart?.();
+  const streamForFirstOutput = shouldStreamUpstreamForFirstOutput({
+    stream,
+    upstreamStream: stream || isClaudeCodeCompatible || providerRequiresStreaming,
+    targetFormat,
+    onFirstOutput: comboFirstOutput,
+  });
+  const upstreamStream =
+    stream || isClaudeCodeCompatible || providerRequiresStreaming || streamForFirstOutput;
   let ccSessionId: string | null = null;
   const stripTypes = getStripTypesForProviderModel(provider || "", model || "");
 
@@ -2442,6 +2523,7 @@ async function handleChatCoreInner({
     targetModel: effectiveModel,
     settings: { alwaysPreserveClientCache: cacheControlMode },
     connectionCacheOverride,
+    clientSentCacheControl: clientSentHonoredCacheControl(provider, body),
   });
 
   if (preserveCacheControl) {
@@ -2450,6 +2532,14 @@ async function handleChatCoreInner({
       `Preserving client cache_control (client=${userAgent?.substring(0, 20)}, combo=${isCombo}, strategy=${comboStrategy}, provider=${provider})`
     );
   }
+
+  const stripsOpenAIFormatCacheControl =
+    targetFormat === FORMATS.OPENAI &&
+    !providerHonorsOpenAIFormatCacheControl(provider, connectionCacheOverride, model);
+  const clientCacheControlCount =
+    log?.warn && (!preserveCacheControl || stripsOpenAIFormatCacheControl)
+      ? countCacheControlMarkers(body)
+      : 0;
 
   // extractSystemMessagesToBody + normalizeClaudeUpstreamMessages extracted to
   // chatCore/claudeUpstreamMessages.ts (#3501); bind `log` once so the call sites stay byte-identical.
@@ -2643,6 +2733,20 @@ async function handleChatCoreInner({
     return result;
   }
 
+  if (clientCacheControlCount > 0) {
+    // On the regular Claude translation path, managed breakpoints replace client markers.
+    const usesManagedClaudeMarkers =
+      targetFormat === FORMATS.CLAUDE && !isClaudePassthrough && !isClaudeCodeCompatible;
+    const preservedCount = usesManagedClaudeMarkers ? 0 : countCacheControlMarkers(translatedBody);
+    const droppedCount = clientCacheControlCount - preservedCount;
+    if (droppedCount > 0 && claimCacheControlDropWarning(`${provider}/${effectiveModel}`)) {
+      log?.warn?.(
+        "CACHE",
+        `Stripped ${droppedCount} client cache_control markers for ${provider}/${effectiveModel}. For upstreams that accept OpenAI-format markers, set providerSpecificData.cache.cacheControlPassthrough="openai-format" and enable client cache preservation.`
+      );
+    }
+  }
+
   // The latest OmniGlyph release has protocol-native OpenAI transforms. Run
   // the deferred stage only after translation so Chat/Responses receives the
   // exact provider wire shape (and so a source→target conversion never embeds
@@ -2753,6 +2857,8 @@ async function handleChatCoreInner({
       | undefined,
     log,
   });
+  // Anthropic picks streaming from the body, not the Accept header.
+  if (streamForFirstOutput) translatedBody.stream = true;
 
   // Resolve executor with optional upstream proxy routing. The native / cliproxyapi / dario /
   // fallback modes and the #6339 per-connection override live in chatCore/executorProxy.ts.
@@ -2873,7 +2979,9 @@ async function handleChatCoreInner({
     : null;
 
   const toolDisclosure = resolveToolDisclosureConfig(settings);
+  const cachePrincipalId = apiKeyInfo?.id ? String(apiKeyInfo.id) : null;
   const executeProviderRequestDeps = {
+    cachePrincipalId,
     agentGoalPolicy,
     assertManagedLeaseFence,
     buildUpstreamHeadersForExecute,
@@ -2919,6 +3027,7 @@ async function handleChatCoreInner({
     toolDisclosure,
     upstreamStream,
     userAgent,
+    onUpstreamFirstOutput: comboFirstOutput?.onFirstOutput ?? null,
   };
   // The pre-decomposition inline executeProviderRequest closed over the LIVE
   // `translatedBody` binding: every mid-flight rebinding (pipeline wire update,
@@ -3109,7 +3218,49 @@ async function handleChatCoreInner({
       }
       return newCredentials;
     }
+    await deactivateOnRevokedRefresh(newCredentials, casConnectionId, attemptedRefreshToken);
     return null;
+  };
+
+  // The pipeline path drops a non-token refresh result, so a revoked refresh token
+  // (refresh_token_invalidated / _reused / invalid_grant) never reached the legacy
+  // "park as expired" branch: the connection stayed active and every short cooldown
+  // re-selected it for another guaranteed 401. Park it here, unless a concurrent
+  // refresh or a re-login already replaced the token we presented.
+  // Codex only: for every other provider an unrecoverable refresh result (invalid_request,
+  // invalid_grant and the other config sentinels) keeps the connection active, as before.
+  const deactivateOnRevokedRefresh = async (
+    result: unknown,
+    targetConnectionId: string,
+    attemptedRefreshToken: string | null
+  ) => {
+    if (provider !== "codex") return;
+    if (!targetConnectionId || !isUnrecoverableRefreshError(result)) return;
+    if ((result as { error?: string }).error === "no_refresh_needed") return;
+    if (isPassiveCodex(provider)) return;
+    if (await shouldIsolateProbeFailures()) return;
+    try {
+      const latest = await readLatestRefreshToken(targetConnectionId);
+      if (wasRefreshTokenRotated(attemptedRefreshToken, latest)) return;
+      const code = String((result as { code?: unknown }).code ?? "unrecoverable_refresh_error");
+      await writeTerminalStatus(
+        targetConnectionId,
+        {
+          testStatus: "expired",
+          isActive: false,
+          lastError: `Refresh token rejected (${code}); re-authentication required`,
+          lastErrorType: "unauthorized",
+          errorCode: "401",
+        },
+        "production"
+      );
+      log?.warn?.(
+        "TOKEN",
+        `${provider?.toUpperCase()} | refresh token rejected (${code}) — connection ${targetConnectionId.slice(0, 8)} deactivated, re-authentication required`
+      );
+    } catch (error) {
+      log?.warn?.("TOKEN", `Revoked-refresh deactivation failed (non-fatal): ${error}`);
+    }
   };
 
   const handleCredentialsRefreshed = async (refreshed: Record<string, unknown>) => {
@@ -3272,7 +3423,7 @@ async function handleChatCoreInner({
             );
           } else {
             let kimiRateLimitResetAt: string | null = null;
-            if (provider === "kimi-coding") {
+            if (provider === "kimi-coding" || provider === "kimi-coding-apikey") {
               try {
                 const { fetchAndPersistProviderLimits } =
                   await import("@/lib/usage/providerLimits");
@@ -3527,6 +3678,7 @@ async function handleChatCoreInner({
   let pipelineRecovered = false;
   if (stream) {
     const streamingOutcome = await runStreamingResponse({
+      cachePrincipalId,
       reportSignatureFailure,
       apiKeyInfo,
       allowedConnections,

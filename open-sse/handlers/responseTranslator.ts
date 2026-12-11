@@ -6,7 +6,7 @@ import {
 import { FORMATS } from "../translator/formats.ts";
 import { MalformedToolCallArgumentsError } from "./chatCore/malformedToolCallArguments.ts";
 import { cacheCreationFields } from "../utils/cacheWriteUsage.ts";
-import { usableTokenCounter } from "../utils/usageEvidence.ts";
+import { readChatCacheReadCounter } from "../translator/helpers/chatCacheRead.ts";
 import {
   buildGeminiThoughtSignatureKey,
   storeGeminiThoughtSignature,
@@ -72,6 +72,35 @@ function normalizeToolCallArgs(args: unknown): unknown {
     return JSON.parse(trimmed);
   } catch {
     return args;
+  }
+}
+
+/**
+ * #21203 — a buffered Gemini/Antigravity SSE body (parseSSEToGeminiResponse,
+ * collectStreamToResponse) is already an OpenAI chat.completion, so the candidates
+ * mapping below never runs for it. Drop the synthetic `reason` from its tool calls here.
+ */
+function stripPlaceholderArgsFromChatCompletion(
+  body: unknown,
+  toolNameMap: Map<string, string> | null | undefined,
+  clientTools: unknown
+): void {
+  const choices = toRecord(body).choices;
+  if (!Array.isArray(choices)) return;
+  for (const choice of choices) {
+    const toolCalls = toRecord(toRecord(choice).message).tool_calls;
+    if (!Array.isArray(toolCalls)) continue;
+    for (const call of toolCalls) {
+      const fn = toRecord(toRecord(call).function);
+      const name = toString(fn.name);
+      const args = normalizeToolCallArgs(fn.arguments);
+      const stripped = stripGeminiPlaceholderArgs(
+        caseInsensitiveToolNameLookup(name, toolNameMap) ?? name,
+        args,
+        clientTools
+      );
+      if (stripped !== args) fn.arguments = JSON.stringify(stripped);
+    }
   }
 }
 
@@ -615,6 +644,8 @@ export function translateNonStreamingResponse(
       }
 
       intermediateOpenAI = result;
+    } else {
+      stripPlaceholderArgsFromChatCompletion(intermediateOpenAI, toolNameMap, clientTools);
     }
   }
 
@@ -838,12 +869,6 @@ function parseToolUseInput(
   return JSON.parse(applyToolCallShimToBuffer(name, JSON.stringify(parsed), schema));
 }
 
-// Keep accepting positive numeric strings from the legacy Chat cache fields,
-// but don't treat a numeric string zero as an explicitly reported counter.
-function legacyPositiveCacheRead(value: unknown): unknown {
-  return typeof value === "string" ? toFiniteNumber(value) || undefined : value;
-}
-
 /**
  * Helper to convert an OpenAI chat.completion JSON object to Claude format for non-streaming.
  *
@@ -960,13 +985,7 @@ function convertOpenAINonStreamingToClaude(
   const outputTokens = toFiniteNumber(usageSrc.completion_tokens, 0);
 
   const promptDetails = toRecord(usageSrc.prompt_tokens_details);
-  const inputDetails = toRecord(usageSrc.input_tokens_details);
-  const reportedCacheReadTokens = [
-    legacyPositiveCacheRead(promptDetails.cached_tokens),
-    legacyPositiveCacheRead(usageSrc.cached_tokens),
-    inputDetails.cached_tokens,
-    usageSrc.cache_read_input_tokens,
-  ].find(usableTokenCounter);
+  const reportedCacheReadTokens = readChatCacheReadCounter(usageSrc);
   const cachedTokens = Math.max(0, Math.min(promptTokens, reportedCacheReadTokens ?? 0));
   // Same rule as openai-to-claude.ts trackUsageFromChunk: a cache write reported outside the
   // prompt (cache_creation_in_prompt === false) is not part of prompt_tokens, so it is neither

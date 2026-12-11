@@ -407,7 +407,7 @@ export default function ModelRow({
 
   const identity = (
     <div
-      className={`flex min-w-0 items-start gap-2 ${provider === "codex" && collectionView === "cards" ? "pr-16" : "pr-7"} ${provider === "codex" ? "relative" : ""}`}
+      className={`flex min-w-0 items-start gap-2 ${provider === "codex" && collectionView === "cards" ? "pr-16" : "pr-7"} ${provider === "codex" ? `relative [&>button]:top-0 ${collectionView === "cards" ? "[&>button]:right-8" : "[&>button]:right-0"}` : ""}`}
     >
       <Icon name="smart_toy" size={16} className={isHidden ? "mt-0.5 text-text-muted" : "mt-0.5"} />
       <code className="min-w-0 break-all pt-px font-mono text-xs leading-5 text-text-main">
@@ -419,11 +419,7 @@ export default function ModelRow({
         tone="muted"
         icon={copied === `model-${model.id}` ? "check" : "content_copy"}
         onClick={() => onCopy(fullModel, `model-${model.id}`)}
-        className={
-          provider === "codex"
-            ? `absolute ${collectionView === "cards" ? "right-8" : "right-0"} top-0 rounded p-0.5 size-6 min-h-6 text-text-muted`
-            : "absolute right-2 top-2 rounded p-0.5 size-6 min-h-6 text-text-muted"
-        }
+        className="absolute right-2 top-2"
         title={t("copyModel")}
         aria-label={t("copyModel")}
       />
@@ -441,7 +437,7 @@ export default function ModelRow({
         />
       )}
       {onSetAlias && (
-        <span className="flex min-w-0 flex-1 basis-16 items-center text-[10px] gap-1">
+        <span className="flex min-w-0 flex-1 basis-16 items-center text-3xs gap-1">
           {editing ? (
             <KitInput
               ref={inputRef}
@@ -453,11 +449,11 @@ export default function ModelRow({
               onKeyDown={handleKeyDown}
               placeholder={providerText(t, "aliasInputPlaceholder", "alias name")}
               aria-label={providerText(t, "aliasInputPlaceholder", "alias name")}
-              className="h-5 min-h-0 w-24 px-1 text-[9px]"
+              className="h-5 min-h-0 w-24 px-1 text-3xs"
             />
           ) : (
             <span
-              className={`min-w-0 truncate text-[10px] italic cursor-pointer hover:text-primary transition-colors ${alias ? "text-primary/80" : "text-text-muted/70"}`}
+              className={`min-w-0 truncate text-3xs italic cursor-pointer hover:text-primary transition-colors ${alias ? "text-primary/80" : "text-text-muted/70"}`}
               onClick={startEditing}
               title={
                 alias
@@ -525,7 +521,7 @@ export default function ModelRow({
                     : testStatus === "quota"
                       ? t("modelTestQuotaTooltip")
                       : testStatus === "error"
-                        ? providerText(t, "errorShort", "Error")
+                        ? `${t("testModel")} (${providerText(t, "modelTestFailed", "Model test failed")})`
                         : t("testModel")
               }
               aria-label={
@@ -535,9 +531,7 @@ export default function ModelRow({
                     ? "OK"
                     : testStatus === "quota"
                       ? t("modelTestQuotaTooltip")
-                      : testStatus === "error"
-                        ? providerText(t, "errorShort", "Error")
-                        : t("testModel")
+                      : t("testModel")
               }
             >
               {testingModel ? (
@@ -546,8 +540,6 @@ export default function ModelRow({
                 <Icon name="check_circle" size={14} />
               ) : testStatus === "quota" ? (
                 <Icon name="warning" size={14} />
-              ) : testStatus === "error" ? (
-                <Icon name="error" size={14} />
               ) : (
                 <Icon name="play_circle" size={14} />
               )}
