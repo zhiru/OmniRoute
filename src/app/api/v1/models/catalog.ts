@@ -13,6 +13,14 @@ import {
   shouldSuppressStaticModelForExclusiveListing,
 } from "./catalogSyncedCoverage";
 import { buildSyncedCapabilities, mergeSyncedCapabilities } from "./syncedCapabilities";
+import {
+  CODEX_LIVE_ENDPOINT,
+  CODEX_LIVE_MODEL,
+  CODEX_LIVE_MODEL_ID,
+  CODEX_LIVE_SIGNALING_ENDPOINT,
+  isCodexLiveModel,
+} from "@omniroute/open-sse/config/codexLiveRegistry";
+import { hasCodexLiveOAuthIdentity } from "@omniroute/open-sse/services/codexAccountHeaders";
 import { getAllEmbeddingModels } from "@omniroute/open-sse/config/embeddingRegistry";
 import {
   getAllImageModels,
@@ -239,6 +247,13 @@ function yieldCatalogBuildTurn(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+const CODEX_LIVE_CATALOG_FIELDS = {
+  type: "realtime",
+  api_format: CODEX_LIVE_ENDPOINT,
+  supported_endpoints: [CODEX_LIVE_ENDPOINT],
+  endpoint: CODEX_LIVE_SIGNALING_ENDPOINT,
+};
+
 /** `exposeCombosOnly` trims the public catalog; management/lookup callers opt out. */
 function resolveCombosOnly(
   settings: Record<string, unknown> | null | undefined,
@@ -431,6 +446,7 @@ type CatalogBase = CatalogBuildContext & {
   autoRowCount: number;
   modelsWithoutShadowing: Array<Record<string, unknown>> | undefined;
   qoderImageEligibility: Array<{ id: string; modelIds: string[] }>;
+  codexLiveConnectionIds: Set<string>;
 };
 
 async function loadCatalogConnections(
@@ -456,6 +472,7 @@ async function loadCatalogConnections(
       return {
         id,
         provider,
+        codexLiveEligible: includeModels && hasCodexLiveOAuthIdentity(connection),
         providerSpecificData: {
           excludedModels: getConnectionExcludedModels(connection.providerSpecificData),
         },
@@ -481,6 +498,29 @@ function getQoderImageEligibility(
     id: connection.id,
     modelIds: modelIds.filter((modelId) => hasEligibleConnectionForModel([connection], modelId)),
   }));
+}
+
+async function getCodexLiveConnectionIds(
+  connections: Awaited<ReturnType<typeof loadCatalogConnections>>["connections"],
+  explicitlyConfigured: boolean
+): Promise<Set<string>> {
+  const codexOAuthConnections = connections.filter(({ codexLiveEligible }) => codexLiveEligible);
+  const byConnection = await getSyncedAvailableModelsByConnection("codex");
+  if (byConnection[SYNCED_AVAILABLE_MODELS_MALFORMED]) return new Set();
+  const advertising = codexOAuthConnections.filter(({ id }) =>
+    byConnection[id]?.some(
+      (model) => model.supportedInApi !== false && isCodexLiveModel("codex", model.id)
+    )
+  );
+  // A positive account catalog narrows admission; a manual model can be
+  // listed when no active account reports membership for this separate service.
+  const candidates =
+    !advertising.length && explicitlyConfigured ? codexOAuthConnections : advertising;
+  return new Set(
+    candidates
+      .filter((connection) => hasEligibleConnectionForModel([connection], CODEX_LIVE_MODEL_ID))
+      .map(({ id }) => id)
+  );
 }
 
 function prepareCatalogBuild(
@@ -1574,7 +1614,8 @@ async function prepareCatalogBuild(
         )
           continue;
 
-        const aliasId = `${alias}/${bareModelId}`;
+        const codexLive = isCodexLiveModel(canonicalProviderId, sm.id);
+        const aliasId = codexLive ? CODEX_LIVE_MODEL_ID : `${alias}/${bareModelId}`;
         const endpoints = nodeModelEndpoints(sm.supportedEndpoints, nodeApiTypes[providerId]);
         const apiFormat = typeof sm.apiFormat === "string" ? sm.apiFormat : "chat-completions";
         const classification = classifyModelSupportedEndpoints(endpoints);
@@ -1597,6 +1638,7 @@ async function prepareCatalogBuild(
           ...(endpoints.length > 1 || !endpoints.includes("chat")
             ? { supported_endpoints: endpoints }
             : {}),
+          ...(codexLive ? CODEX_LIVE_CATALOG_FIELDS : {}),
           // #4264/#7694: vision + reasoning-effort-tier flags captured at sync time,
           // merged into a single capabilities object (see ./syncedCapabilities.ts).
           // ownedBy gates effort_tiers off for codex/glm/kimi (own suffix mechanism).
@@ -1630,6 +1672,7 @@ async function prepareCatalogBuild(
         ]);
         const syncedNameField = syncedName ? { name: syncedName } : {};
         if (
+          codexLive ||
           includeAlias ||
           Boolean(prefix) ||
           selfAliased ||
@@ -1641,7 +1684,7 @@ async function prepareCatalogBuild(
             created: timestamp,
             owned_by: syncedOwnedBy,
             permission: [],
-            root: sm.id,
+            root: codexLive ? CODEX_LIVE_MODEL : sm.id,
             parent: null,
             ...syncedFields,
             ...syncedNameField,
@@ -1649,7 +1692,7 @@ async function prepareCatalogBuild(
           models.push(aliasRow);
           if (isGeminiDiscoveryRow) advertisedGeminiRows.set(sm.id, aliasRow);
         }
-        if ((includeAlias || Boolean(prefix)) && modelType === "audio") {
+        if (!codexLive && (includeAlias || Boolean(prefix)) && modelType === "audio") {
           models.push({
             id: aliasId,
             object: "model",
@@ -1671,7 +1714,7 @@ async function prepareCatalogBuild(
           });
         }
 
-        if (includeCanonical && canonicalProviderId !== alias && !prefix) {
+        if (!codexLive && includeCanonical && canonicalProviderId !== alias && !prefix) {
           const providerPrefixedId = `${canonicalProviderId}/${displayModelId}`;
           if (!models.some((model) => model.id === providerPrefixedId)) {
             models.push({
@@ -2095,7 +2138,9 @@ async function prepareCatalogBuild(
         const bareModelId = prefix
           ? collapseProviderPrefix(`${alias}/${modelId}`, [alias, providerId, canonicalProviderId])
           : modelId;
-        if (curatedProvider && isDiscoveryImportedCustomSource(model.source)) continue;
+        const codexLive = isCodexLiveModel(canonicalProviderId, modelId);
+        if ((curatedProvider || codexLive) && isDiscoveryImportedCustomSource(model.source))
+          continue;
         if (!isUnifiedChatSourceModelSelectable(canonicalProviderId, { ...model, id: modelId }))
           continue;
         if (model.isHidden === true && !revealHidden) continue;
@@ -2168,7 +2213,7 @@ async function prepareCatalogBuild(
         // A custom row is the operator-owned overlay for the same provider/model.
         // Preserve catalog identity and discovered metadata, but let every field
         // explicitly stored on the custom row determine the effective metadata.
-        const aliasId = `${alias}/${bareModelId}`;
+        const aliasId = codexLive ? CODEX_LIVE_MODEL_ID : `${alias}/${bareModelId}`;
         const canonicalRowId = `${canonicalProviderId}/${bareModelId}`;
         const aliasIndex = models.findIndex((m) => m.id === aliasId);
         // Preserve the existing canonical-only fallback when the alias row is suppressed.
@@ -2214,6 +2259,7 @@ async function prepareCatalogBuild(
               ? { max_output_tokens: model.outputTokenLimit }
               : {}),
             ...(visionFields || {}),
+            ...(codexLive ? CODEX_LIVE_CATALOG_FIELDS : {}),
             custom: true,
           });
         }
@@ -2236,6 +2282,7 @@ async function prepareCatalogBuild(
           : null;
 
         if (
+          codexLive ||
           includeAlias ||
           Boolean(prefix) ||
           selfAliased ||
@@ -2247,7 +2294,7 @@ async function prepareCatalogBuild(
             created: timestamp,
             owned_by: resolvePublicOwnerId(providerId, canonicalProviderId),
             permission: [],
-            root: bareModelId,
+            root: codexLive ? CODEX_LIVE_MODEL : bareModelId,
             parent: null,
             custom: true,
             ...(modelType ? { type: modelType } : {}),
@@ -2263,10 +2310,17 @@ async function prepareCatalogBuild(
               ? { max_output_tokens: (model as any).outputTokenLimit }
               : {}),
             ...(visionFields || {}),
+            ...(codexLive ? CODEX_LIVE_CATALOG_FIELDS : {}),
           });
         }
 
-        if (includeCanonical && canonicalProviderId !== alias && !prefix && !isNoAuthProvider) {
+        if (
+          !codexLive &&
+          includeCanonical &&
+          canonicalProviderId !== alias &&
+          !prefix &&
+          !isNoAuthProvider
+        ) {
           const providerPrefixedId = `${canonicalProviderId}/${bareModelId}`;
           if (models.some((m) => m.id === providerPrefixedId)) continue;
           const providerVisionFields = !modelType
@@ -2475,6 +2529,18 @@ async function prepareCatalogBuild(
     }
   }
 
+  const codexLiveIndex = models.findIndex(
+    (model) => model.id === CODEX_LIVE_MODEL_ID && model.owned_by === "codex"
+  );
+  const codexLiveConnectionIds =
+    codexLiveIndex === -1
+      ? new Set<string>()
+      : await getCodexLiveConnectionIds(
+          getConnectionsForProvider("codex", "cx"),
+          models[codexLiveIndex].custom === true
+        ).catch(() => new Set<string>());
+  if (codexLiveIndex !== -1 && codexLiveConnectionIds.size === 0) models.splice(codexLiveIndex, 1);
+
   // Legacy saved combos may use an auto/* id. Preserve them for listings
   // that suppress built-in auto rows, in their original saved order.
   const modelsWithoutShadowing =
@@ -2488,6 +2554,7 @@ async function prepareCatalogBuild(
     modelsWithoutShadowing,
     // Key scope has always checked the full listing ID, while the registry loop checks the raw ID.
     qoderImageEligibility: getQoderImageEligibility(qoderImageConnections, models),
+    codexLiveConnectionIds,
   };
 }
 
@@ -2678,14 +2745,20 @@ async function applyCatalogKeyScope(
     createCatalogBuildYielder()
   );
   const allowedIds = keyMeta.allowedConnections;
-  if (!allowedIds?.length) return finalModels;
+  const allowsCodexLive =
+    (!keyMeta.allowedEndpoints?.length || keyMeta.allowedEndpoints.includes("realtime")) &&
+    (!allowedIds?.length || allowedIds.some((id) => base.codexLiveConnectionIds.has(id)));
+  const scopedModels = allowsCodexLive
+    ? finalModels
+    : finalModels.filter((model) => model.id !== CODEX_LIVE_MODEL_ID || model.owned_by !== "codex");
+  if (!allowedIds?.length) return scopedModels;
 
   const eligibleQoderImageIds = new Set(
     base.qoderImageEligibility.flatMap(({ id, modelIds }) =>
       allowedIds.includes(id) ? modelIds : []
     )
   );
-  return finalModels.filter(
+  return scopedModels.filter(
     (model) =>
       model.owned_by !== "qoder" ||
       model.type !== "image" ||
