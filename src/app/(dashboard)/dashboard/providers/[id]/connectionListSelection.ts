@@ -56,7 +56,8 @@ export interface ConnectionListView<T> {
   pageEnd: number;
 }
 
-interface ConnectionListQuery {
+interface ConnectionListQuery<T> {
+  filter?: (connection: T) => boolean;
   sort: ConnectionListSort;
   healthFilter: string;
   query: string;
@@ -196,14 +197,15 @@ function pageGroupsFor<T extends ConnectionRowConnection>(
 
 export function buildConnectionListView<T extends ConnectionRowConnection>(
   connections: readonly T[],
-  query: ConnectionListQuery
+  query: ConnectionListQuery<T>
 ): ConnectionListView<T> {
   const sorted = sortProviderConnections(connections, query.sort);
   const healthFiltered =
     query.healthFilter === "all"
       ? sorted
       : sorted.filter((row) => matchesHealthFilter(row, query.healthFilter));
-  const filtered = filterConnectionsByQuery(query.query, healthFiltered);
+  const candidates = query.filter ? healthFiltered.filter(query.filter) : healthFiltered;
+  const filtered = filterConnectionsByQuery(query.query, candidates);
   const totalPages = Math.max(1, Math.ceil(filtered.length / query.pageSize));
   const clampedPage = Math.min(query.page, totalPages - 1);
   const pageStart = clampedPage * query.pageSize;

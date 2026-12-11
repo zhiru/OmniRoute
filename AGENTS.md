@@ -220,8 +220,10 @@ git push -u origin feat/your-feature
 ### Worktree isolation
 
 Create the worktree with `scripts/dev/new-worktree.sh <branch> <base>`. The script places
-it under `.claude/worktrees/` so build tooling excludes it from the main checkout, hard-links
-`node_modules` for Turbopack compatibility, and copies the local Husky hook files.
+it under `.worktrees/`, the single canonical path for every agent (Claude, Codex, Antigravity, …),
+so build tooling excludes it from the main checkout, hard-links `node_modules` for Turbopack
+compatibility, and copies the local Husky hook files. Only a worktree the desktop app itself
+creates for a session may sit in `.claude/worktrees/` (also excluded from the build).
 
 ### Base-green check
 

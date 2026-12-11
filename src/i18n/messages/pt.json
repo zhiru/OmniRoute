@@ -11691,6 +11691,7 @@
     "healthRecentSuccessBypass": "O encaminhamento permite esta conta porque um pedido foi bem-sucedido recentemente.",
     "healthPurchasedBalanceBypass": "O saldo comprado permite continuar após esgotar a quota incluída.",
     "healthCutoffAtRequest": "Os limiares de quota em tempo real são verificados ao encaminhar um pedido.",
+    "resetCreditAlreadyRedeemed": "Este crédito já tinha sido resgatado. Nenhuma nova reposição foi aplicada.",
     "evalSuiteDescriptionGoldenSet": "Casos de avaliação de referência para a qualidade das respostas de LLM em vários modelos",
     "evalSuiteDescriptionCodingProficiency": "Testa a geração de código, a depuração e a explicação em várias linguagens",
     "evalSuiteDescriptionReasoningLogic": "Testa a dedução lógica, o raciocínio matemático e o pensamento passo a passo",

@@ -1,7 +1,14 @@
 "use client";
 
+import {
+  CollectionViewControls,
+  CollectionPagination,
+  CollectionLayout,
+  type CollectionView,
+  type CollectionPageSize,
+} from "./ProviderCollectionControls";
 import Icon from "@/shared/components/Icon";
-import React from "react";
+import React, { useState } from "react";
 import { useTranslations } from "next-intl";
 import { type ConnectionRowConnection } from "./ConnectionRow";
 import ConnectionRow from "./ConnectionRow";
@@ -15,7 +22,7 @@ import {
   Select,
 } from "@/shared/components";
 import { pickDisplayValue } from "@/shared/utils/maskEmail";
-import { readBooleanToggle, providerCountText } from "../providerPageHelpers";
+import { readBooleanToggle, providerCountText, providerText } from "../providerPageHelpers";
 import type { CodexGlobalServiceMode } from "@/lib/providers/codexFastTier";
 import { supportsProviderQuota } from "@/shared/utils/providerQuotaVisibility";
 import type { ConnectionDeleteConfirmState } from "../hooks/useConnectionDeleteConfirm";
@@ -41,7 +48,7 @@ type ConnectionsListPanelProps = {
   providerId: string;
   isCcCompatible: boolean;
   isOAuth: boolean;
-  codexGlobalServiceMode: CodexGlobalServiceMode | string;
+  codexGlobalServiceMode: CodexGlobalServiceMode;
   selectedIds: Set<string>;
   batchUpdating: string | null;
   batchRetesting: boolean;
@@ -170,6 +177,26 @@ function resolveConnProxyField(
   return connProxyMap[connId]?.proxy?.[field] || null;
 }
 
+function ConnectionRowsLayout({
+  collection,
+  empty,
+  className,
+  children,
+}: {
+  collection?: Pick<React.ComponentProps<typeof CollectionLayout>, "view" | "columns" | "headers">;
+  empty?: boolean;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (collection)
+    return (
+      <CollectionLayout {...collection} empty={empty}>
+        {children}
+      </CollectionLayout>
+    );
+  return <div className={className}>{children}</div>;
+}
+
 export default function ConnectionsListPanel({
   connections,
   providerId,
@@ -239,16 +266,42 @@ export default function ConnectionsListPanel({
   t,
 }: ConnectionsListPanelProps) {
   const tc = useTranslations("common");
+  const [viewMode, setViewMode] = useState<CollectionView>("list");
+  const [pageSize, setPageSize] = useState<CollectionPageSize>(PAGE_SIZE);
+  const [columns, setColumns] = useState(3);
+  const effectivePageSize =
+    providerId === "codex"
+      ? pageSize === "all"
+        ? Math.max(1, connections.length)
+        : pageSize
+      : PAGE_SIZE;
+  const layoutProps = {
+    view: viewMode,
+    columns,
+    headers: [
+      providerText(t, "accountColumn", "Account"),
+      providerText(t, "statusColumn", "Status"),
+      providerText(t, "quota", "Quota"),
+      providerText(t, "itemActions", "Actions"),
+    ],
+  };
   const [connectionSort, setConnectionSort] = React.useState<ConnectionListSort>(
     DEFAULT_CONNECTION_LIST_SORT
   );
   const selectionAnchorRef = React.useRef<string | null>(null);
+  const resetCreditFilter = healthFilter === "reset_credits";
   const view = buildConnectionListView(connections, {
     sort: connectionSort,
-    healthFilter,
+    healthFilter: healthFilter === "inactive" || resetCreditFilter ? "all" : healthFilter,
+    filter: (connection) => {
+      if (healthFilter === "inactive") return connection.isActive === false;
+      if (resetCreditFilter)
+        return (quotaByConnectionId[connection.id]?.bankedResetCredits ?? 0) > 0;
+      return true;
+    },
     query: accountSearch,
     page,
-    pageSize: PAGE_SIZE,
+    pageSize: effectivePageSize,
   });
   const { filtered, pageItems, pageGroups, grouped } = view;
   const quotaSupported = supportsProviderQuota(providerId);
@@ -342,6 +395,15 @@ export default function ConnectionsListPanel({
     { value: "all", label: t("filterAll", "All") },
     { value: "active", label: t("filterActive", "Active") },
     { value: "error", label: t("filterError", "Error") },
+    ...(providerId === "codex"
+      ? [
+          { value: "inactive", label: providerText(t, "accountsInactive", "Inactive") },
+          {
+            value: "reset_credits",
+            label: providerText(t, "accountsWithResets", "With reset credits"),
+          },
+        ]
+      : []),
     { value: "banned", label: t("filterBanned", "Banned") },
     {
       value: "credits_exhausted",
@@ -366,11 +428,19 @@ export default function ConnectionsListPanel({
     <Input
       type="text"
       value={accountSearch}
-      onChange={(e) => setAccountSearch(e.target.value)}
+      onChange={(e) => {
+        setAccountSearch(e.target.value);
+        setPage(0);
+        setSelectedIds(new Set());
+      }}
       placeholder={t("accountSearchPlaceholder", "Search accounts…")}
       aria-label={t("accountSearchPlaceholder", "Search accounts…")}
       icon="search"
-      className="w-full sm:w-auto sm:min-w-[160px] sm:max-w-[220px]"
+      className={
+        providerId === "codex"
+          ? "w-full min-w-0 flex-1"
+          : "w-full sm:w-auto sm:min-w-[160px] sm:max-w-[220px]"
+      }
       inputClassName="text-xs"
     />
   );
@@ -388,8 +458,46 @@ export default function ConnectionsListPanel({
     />
   );
 
+  const listControls = (
+    <CollectionViewControls
+      view={viewMode}
+      onChange={setViewMode}
+      columns={columns}
+      onColumnsChange={setColumns}
+    />
+  );
+  const searchToolbar = providerId === "codex" && (
+    <div className="mb-3 grid grid-cols-1 items-center gap-3 rounded-xl border border-border bg-surface p-3 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
+      {accountSearchInput}
+      <details className="relative rounded-lg border border-border px-3 py-2 text-sm">
+        <summary className="cursor-pointer font-medium">
+          {providerText(t, "collectionFilters", "Filters")}
+        </summary>
+        <div className="absolute right-0 top-full z-30 mt-2 flex w-72 max-w-[calc(100vw-3rem)] flex-wrap gap-2 rounded-xl border border-border bg-surface p-3 shadow-xl">
+          {filterPills}
+        </div>
+      </details>
+      <div className="flex flex-wrap items-center gap-2">
+        {sortControl}
+        {listControls}
+      </div>
+    </div>
+  );
+
   const paginationBar =
-    totalFilteredPages > 1 ? (
+    providerId === "codex" ? (
+      <CollectionPagination
+        total={filtered.length}
+        page={clampedPage}
+        pageSize={pageSize}
+        onPage={setPage}
+        onPageSize={(size) => {
+          setPageSize(size);
+          setPage(0);
+          setSelectedIds(new Set());
+        }}
+      />
+    ) : totalFilteredPages > 1 ? (
       <div className="flex items-center justify-between px-3 py-2 border-t border-border">
         <span className="text-xs text-text-muted">
           {pageStart + 1}–{Math.min(pageEnd, filtered.length)} / {filtered.length}
@@ -425,6 +533,7 @@ export default function ConnectionsListPanel({
     const someSelectedPage = pageConnections.some((c) => selectedIds.has(c.id));
     return (
       <>
+        {searchToolbar}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 px-3 py-2 bg-muted/50 rounded-t-lg border border-b-0 border-border">
           <div className="flex w-full items-center gap-2 flex-wrap sm:w-auto">
             <Checkbox
@@ -449,6 +558,11 @@ export default function ConnectionsListPanel({
               }}
               label={
                 <span className="text-sm font-medium text-text-muted">
+                  {providerId === "codex" && (
+                    <span className="mr-3">
+                      {providerText(t, "selectPageAccounts", "Select this page")}
+                    </span>
+                  )}
                   {selectedIds.size > 0
                     ? providerCountText(
                         t,
@@ -467,15 +581,25 @@ export default function ConnectionsListPanel({
                 </span>
               }
             />
-            {accountSearchInput}
-            {filterPills}
-            {sortControl}
+            {providerId !== "codex" && (
+              <>
+                {accountSearchInput}
+                {filterPills}
+              </>
+            )}
           </div>
 
-          {bulkActions}
+          <div className="flex flex-wrap items-center gap-3">
+            {bulkActions}
+            {providerId !== "codex" && sortControl}
+          </div>
         </div>
         {paginationBar}
-        <div className="flex flex-col divide-y divide-border border border-t-0 border-border rounded-b-lg overflow-hidden">
+        <ConnectionRowsLayout
+          collection={providerId === "codex" ? layoutProps : undefined}
+          empty={pageConnections.length === 0}
+          className="flex flex-col divide-y divide-border border border-t-0 border-border rounded-b-lg overflow-hidden"
+        >
           {pageConnections.length === 0 ? (
             <div className="px-3 py-6 text-center text-sm text-text-muted">
               {t("noFilteredConnections", "No connections match the current filter.")}
@@ -485,11 +609,15 @@ export default function ConnectionsListPanel({
               <ConnectionRow
                 key={conn.id}
                 connection={conn}
+                codexViewMode={viewMode}
                 isOAuth={conn.authType === "oauth"}
                 isClaude={providerId === "claude"}
                 codexGlobalServiceMode={codexGlobalServiceMode}
-                isFirst={index === 0}
-                isLast={index === pageConnections.length - 1}
+                isFirst={(providerId === "codex" && connectionSort !== "priority") || index === 0}
+                isLast={
+                  (providerId === "codex" && connectionSort !== "priority") ||
+                  index === pageConnections.length - 1
+                }
                 isSelected={selectedIds.has(conn.id)}
                 onToggleSelect={toggleVisibleRow(conn.id)}
                 onMoveUp={() =>
@@ -589,26 +717,53 @@ export default function ConnectionsListPanel({
               />
             ))
           )}
-        </div>
-        {paginationBar}
+        </ConnectionRowsLayout>
+        {providerId !== "codex" && paginationBar}
       </>
     );
   }
 
   return (
     <>
+      {searchToolbar}
       {selectedIds.size > 0 || connections.length > 0 ? (
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 px-3 py-2 bg-muted/50 rounded-t-lg border border-b-0 border-border">
           <div className="flex w-full items-center gap-2 flex-wrap sm:w-auto">
             <Checkbox
-              checked={allSelected}
-              indeterminate={someSelected}
+              checked={
+                providerId === "codex"
+                  ? pageItems.length > 0 && pageItems.every((c) => selectedIds.has(c.id))
+                  : allSelected
+              }
+              indeterminate={
+                providerId === "codex"
+                  ? pageItems.some((c) => selectedIds.has(c.id)) &&
+                    !pageItems.every((c) => selectedIds.has(c.id))
+                  : someSelected
+              }
               onChange={() => {
                 forgetSelectionAnchor();
-                handleToggleSelectAll();
+                if (providerId === "codex") {
+                  setSelectedIds((prev) => {
+                    const next = new Set(prev);
+                    const remove = pageItems.every((c) => prev.has(c.id));
+                    for (const c of pageItems) {
+                      if (remove) next.delete(c.id);
+                      else next.add(c.id);
+                    }
+                    return next;
+                  });
+                } else {
+                  handleToggleSelectAll();
+                }
               }}
               label={
                 <span className="text-sm font-medium text-text-muted">
+                  {providerId === "codex" && (
+                    <span className="mr-3">
+                      {providerText(t, "selectPageAccounts", "Select this page")}
+                    </span>
+                  )}
                   {selectedIds.size > 0
                     ? providerCountText(
                         t,
@@ -627,9 +782,12 @@ export default function ConnectionsListPanel({
                 </span>
               }
             />
-            {accountSearchInput}
-            {filterPills}
-            {sortControl}
+            {providerId !== "codex" && (
+              <>
+                {accountSearchInput}
+                {filterPills}
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -637,6 +795,7 @@ export default function ConnectionsListPanel({
                 removed the duplicate here that rendered simultaneously when nothing
                 was selected. Per-tag groups keep their own scoped button. */}
             {bulkActions}
+            {providerId !== "codex" && sortControl}
           </div>
         </div>
       ) : null}
@@ -668,16 +827,26 @@ export default function ConnectionsListPanel({
                   <span className="text-3xs text-text-muted/40">{groupTotal}</span>
                 </div>
               )}
-              <div className="flex flex-col divide-y divide-border">
+              <ConnectionRowsLayout
+                collection={providerId === "codex" ? layoutProps : undefined}
+                className="flex flex-col divide-y divide-border"
+              >
                 {groupConns.map((conn, index) => (
                   <ConnectionRow
                     key={conn.id}
                     connection={conn}
+                    codexViewMode={viewMode}
                     isOAuth={conn.authType === "oauth"}
                     isClaude={providerId === "claude"}
                     codexGlobalServiceMode={codexGlobalServiceMode}
-                    isFirst={gi === 0 && index === 0}
-                    isLast={gi === pageGroups.length - 1 && index === groupConns.length - 1}
+                    isFirst={
+                      (providerId === "codex" && connectionSort !== "priority") ||
+                      (gi === 0 && index === 0)
+                    }
+                    isLast={
+                      (providerId === "codex" && connectionSort !== "priority") ||
+                      (gi === pageGroups.length - 1 && index === groupConns.length - 1)
+                    }
                     isSelected={selectedIds.has(conn.id)}
                     onToggleSelect={toggleVisibleRow(conn.id)}
                     onMoveUp={() =>
@@ -778,12 +947,12 @@ export default function ConnectionsListPanel({
                     onRefreshQuota={() => handleRefreshQuota(conn.id)}
                   />
                 ))}
-              </div>
+              </ConnectionRowsLayout>
             </div>
           );
         })}
       </div>
-      {paginationBar}
+      {providerId !== "codex" && paginationBar}
     </>
   );
 }
