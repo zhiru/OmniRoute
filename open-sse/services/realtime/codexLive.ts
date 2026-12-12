@@ -26,7 +26,15 @@ interface CodexLiveCallOptions {
   account: CodexLiveAccount;
   instructions?: string;
   voice?: CodexLiveVoice;
+  initialItems?: CodexLiveInitialItem[];
   signal?: AbortSignal;
+}
+
+/** Native v3 startup conversation item. Assistant text is output_text; other roles use input_text. */
+export interface CodexLiveInitialItem {
+  type: "message";
+  role: "developer" | "user" | "assistant";
+  content: { type: "input_text" | "output_text"; text: string }[];
 }
 
 export interface CodexLiveCallIdentity {
@@ -92,7 +100,14 @@ function readCallId(location: string | null): string | undefined {
 }
 
 export async function createCodexLiveCall(
-  { sdp, account, instructions = CONVERSATION_INSTRUCTIONS, voice, signal }: CodexLiveCallOptions,
+  {
+    sdp,
+    account,
+    instructions = CONVERSATION_INSTRUCTIONS,
+    voice,
+    initialItems,
+    signal,
+  }: CodexLiveCallOptions,
   fetchCall: CodexLiveFetch = sendCall
 ): Promise<CodexLiveCallResult> {
   const sessionId = randomUUID();
@@ -125,6 +140,8 @@ export async function createCodexLiveCall(
           instructions,
           delegation: { type: "client" },
           ...(voice === undefined ? {} : { audio: { output: { voice } } }),
+          // https://github.com/openai/codex/blob/2855ee11/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs#L65-L86
+          ...(initialItems?.length ? { initial_items: initialItems } : {}),
         },
       }),
       signal: requestSignal,

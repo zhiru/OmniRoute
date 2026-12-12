@@ -36,18 +36,21 @@ function fakeController() {
 function fakeProvider() {
   const results: Array<{ request_id: string; text: string }> = [];
   const context: string[] = [];
+  const channels: Array<string | undefined> = [];
   let closed = 0;
   return {
     results,
     context,
+    channels,
     get closed() {
       return closed;
     },
     sendResult(value: (typeof results)[number]): void | Promise<void> {
       results.push(value);
     },
-    appendContext(value: string) {
+    appendContext(value: string, channel?: string) {
       context.push(value);
+      channels.push(channel);
     },
     close() {
       closed++;
@@ -121,6 +124,26 @@ test("reports independent readiness and buffers one delegation before controller
   assert.equal(provider.closed, 1);
   assert.deepEqual(controller.closes, [1000]);
   assert.equal(hub.authenticate(call.handle, OWNER), null);
+});
+
+test("forwards an optional session context channel and rejects unknown channels", async () => {
+  const { call } = newCall();
+  const provider = fakeProvider();
+  call.attachProvider(provider);
+  call.markProviderReady();
+  const controller = fakeController();
+  const session = call.attachController(controller);
+  assert.ok(session);
+  await session.submit({
+    type: "session.context.append",
+    text: "Quiet fact",
+    channel: "commentary",
+  });
+  await session.submit({ type: "session.context.append", text: "Spoken fact" });
+  await session.submit({ type: "session.context.append", text: "Bad", channel: "loud" });
+  assert.deepEqual(provider.context, ["Quiet fact", "Spoken fact"]);
+  assert.deepEqual(provider.channels, ["commentary", undefined]);
+  assert.deepEqual(controller.events.at(-1), { type: "error", code: "invalid_message" });
 });
 
 test("replays unresolved delegation after controller reconnect and forwards a result once", async () => {

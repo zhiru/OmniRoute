@@ -281,6 +281,7 @@ test("GPT-Live writes only bounded speakable session and delegation context", as
   const [{ socket }] = requests;
   socket.open();
   await control.appendContext("A context update");
+  await control.appendContext("A quiet update", "commentary");
   await control.sendResult({
     request_id: "delegation-1",
     text: "a".repeat(499) + "🔑ß",
@@ -300,6 +301,11 @@ test("GPT-Live writes only bounded speakable session and delegation context", as
         type: "session.context.append",
         channel: "speakable",
         content: [{ type: "input_text", text: "A context update" }],
+      },
+      {
+        type: "session.context.append",
+        channel: "commentary",
+        content: [{ type: "input_text", text: "A quiet update" }],
       },
       {
         type: "delegation.context.append",

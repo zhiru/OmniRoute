@@ -25,7 +25,11 @@ const textSchema = z
   .refine((value) => Buffer.byteLength(value) <= MAX_TEXT_BYTES);
 const delegationSchema = z.strictObject({ request_id: requestIdSchema, task: textSchema });
 const clientEventSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("session.context.append"), text: textSchema }),
+  z.strictObject({
+    type: z.literal("session.context.append"),
+    text: textSchema,
+    channel: z.enum(["speakable", "commentary"]).optional(),
+  }),
   z.strictObject({
     type: z.literal("delegation.result"),
     request_id: requestIdSchema,
@@ -68,7 +72,7 @@ interface Controller {
 }
 
 interface Provider {
-  appendContext(text: string): void | Promise<void>;
+  appendContext(text: string, channel?: "speakable" | "commentary"): void | Promise<void>;
   sendResult(result: DelegationResult): void | Promise<void>;
   close(): void;
 }
@@ -329,7 +333,7 @@ export class CodexAgentCall {
       if (!provider) this.emit({ type: "error", code: "provider_unavailable" });
       else if (this.writing) this.emit({ type: "error", code: "provider_busy" });
       else if (this.charge(event.text))
-        await this.writeProvider(() => provider.appendContext(event.text));
+        await this.writeProvider(() => provider.appendContext(event.text, event.channel));
     }
   }
 

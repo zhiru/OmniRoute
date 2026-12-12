@@ -114,6 +114,42 @@ test("sets the requested voice in native Codex audio output configuration", asyn
   assert.equal(result.ok, true);
 });
 
+test("sends startup conversation items as native initial_items", async () => {
+  const initialItems = [
+    {
+      type: "message" as const,
+      role: "developer" as const,
+      content: [{ type: "input_text" as const, text: "Answer in Portuguese." }],
+    },
+    {
+      type: "message" as const,
+      role: "assistant" as const,
+      content: [{ type: "output_text" as const, text: "Combinado." }],
+    },
+  ];
+  const result = await createCodexLiveCall(
+    { sdp: OFFER, account: ACCOUNT, instructions: "", initialItems },
+    async (_url, options) => {
+      assert.deepEqual(JSON.parse(String(options.body)).session.initial_items, initialItems);
+      return new Response(ANSWER, { headers: { location: LOCATION } });
+    }
+  );
+  assert.equal(result.ok, true);
+});
+
+test("omits initial_items when no startup items are given", async () => {
+  for (const initialItems of [undefined, []]) {
+    const result = await createCodexLiveCall(
+      { sdp: OFFER, account: ACCOUNT, instructions: "", initialItems },
+      async (_url, options) => {
+        assert.equal("initial_items" in JSON.parse(String(options.body)).session, false);
+        return new Response(ANSWER, { headers: { location: LOCATION } });
+      }
+    );
+    assert.equal(result.ok, true);
+  }
+});
+
 test("reads a UUID call id from an absolute Location on explicit direct egress", async () => {
   const callId = "9e0612c1-b46d-49ba-b869-0f47a753ecc9";
   const requests: CapturedRequest[] = [];
