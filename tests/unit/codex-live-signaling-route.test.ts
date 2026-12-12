@@ -241,6 +241,65 @@ test("rejects unsupported voice names and types before registering an agent call
   }
 });
 
+const INITIAL_ITEMS = [
+  {
+    type: "message",
+    role: "developer",
+    content: [{ type: "input_text", text: "Answer in Portuguese." }],
+  },
+  {
+    type: "message",
+    role: "user",
+    content: [{ type: "input_text", text: "The secret word is pineapple." }],
+  },
+  { type: "message", role: "assistant", content: [{ type: "output_text", text: "Got it." }] },
+];
+
+test("passes agent initial_items to the provider call", async () => {
+  const harness = signalingHarness({
+    async createCall(options) {
+      assert.deepEqual(options.initialItems, INITIAL_ITEMS);
+      return { ok: true, sdp: ANSWER, ...CALL };
+    },
+  });
+  try {
+    const session = JSON.stringify({
+      mode: "agent",
+      instructions: INSTRUCTIONS,
+      initial_items: INITIAL_ITEMS,
+    });
+    const response = await harness.post(agentOfferRequest(agentForm(OFFER, session)));
+    assert.equal(response.status, 200);
+  } finally {
+    harness.hub.closeAll();
+  }
+});
+
+test("rejects malformed or oversized initial_items before registering an agent call", async () => {
+  const message = (role: string, type: string, text = "x") => ({
+    type: "message",
+    role,
+    content: [{ type, text }],
+  });
+  for (const initial_items of [
+    [message("assistant", "input_text")],
+    [message("user", "output_text")],
+    [message("system", "input_text")],
+    [message("user", "input_text", "")],
+    [{ ...message("user", "input_text"), id: "item_1" }],
+    Array.from({ length: 129 }, () => message("user", "input_text")),
+    [message("user", "input_text", "a".repeat(32 * 1024 + 1))],
+    "not-an-array",
+  ]) {
+    const harness = signalingHarness();
+    const session = JSON.stringify({ mode: "agent", instructions: INSTRUCTIONS, initial_items });
+    const response = await harness.post(agentOfferRequest(agentForm(OFFER, session)));
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error.message, /initial_items/);
+    assert.deepEqual(harness.events, ["authorize", "release-signaling", "release"]);
+  }
+});
+
 test("the public handle preserves the configured Next.js base path for the API alias", async () => {
   const harness = signalingHarness();
   const request = new NextRequest(

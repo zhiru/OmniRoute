@@ -1,0 +1,1 @@
+- **feat(realtime):** Codex Live agent calls accept `initial_items` to seed reply language or earlier chat history at call setup, and the controller's `session.context.append` takes an optional `channel` (`speakable` or `commentary`) for context the model keeps without speaking

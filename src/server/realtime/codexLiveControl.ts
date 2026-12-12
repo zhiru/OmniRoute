@@ -101,7 +101,13 @@ function handleAgentEvent(data: Buffer, agent: CodexLiveAgentSideband, fail: () 
   }
 }
 
-function contextFrames(text: string, requestId?: string) {
+export type CodexLiveContextChannel = "speakable" | "commentary";
+
+function contextFrames(
+  text: string,
+  requestId?: string,
+  channel: CodexLiveContextChannel = "speakable"
+) {
   if (!isBoundedText(text)) throw new Error("Invalid Codex Live context");
   const event =
     requestId === undefined
@@ -116,7 +122,7 @@ function contextFrames(text: string, requestId?: string) {
     frames.push(
       JSON.stringify({
         ...event,
-        channel: "speakable",
+        channel,
         content: [{ type: "input_text", text: bytes.toString("utf8", start, end) }],
       })
     );
@@ -286,7 +292,7 @@ class CodexLiveControl {
     this.retryTimer.unref();
   }
 
-  async writeContext(text: string, requestId?: string) {
+  async writeContext(text: string, requestId?: string, channel?: CodexLiveContextChannel) {
     const active = this.socket;
     if (
       !this.options.agent ||
@@ -298,7 +304,7 @@ class CodexLiveControl {
       throw new Error("Codex Live sideband unavailable");
     }
 
-    const frames = contextFrames(text, requestId);
+    const frames = contextFrames(text, requestId, channel);
     const pendingBytes = frames.reduce(
       (sum, frame) => sum + Buffer.byteLength(frame),
       active.bufferedAmount
@@ -419,7 +425,8 @@ export function activateCodexLiveControl(
   const url = new URL(encodeURIComponent(callId), LIVE_ENDPOINT);
   const control = new CodexLiveControl(url, { sessionId, account, agent, onClose }, createSocket);
   return {
-    appendContext: (text: string) => control.writeContext(text),
+    appendContext: (text: string, channel?: CodexLiveContextChannel) =>
+      control.writeContext(text, undefined, channel),
     sendResult: async ({ request_id, text }: AgentResult) => {
       if (!requestIdSchema.safeParse(request_id).success)
         throw new Error("Invalid Codex Live delegation identifier");

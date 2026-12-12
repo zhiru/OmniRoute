@@ -1703,7 +1703,7 @@ paths:
                   description: Audio-only SDP offer as a text field, up to 64 KiB.
                 session:
                   type: string
-                  description: JSON text with mode set to agent, instructions up to 8 KiB in UTF-8, and an optional voice. Omit voice to use the Codex default.
+                  description: JSON text with mode set to agent, instructions up to 8 KiB in UTF-8, an optional voice and optional initial_items. Omit voice to use the Codex default.
                   contentMediaType: application/json
                   contentSchema:
                     type: object
@@ -1718,9 +1718,39 @@ paths:
                       voice:
                         type: string
                         enum: [cove, ember, spruce, juniper]
+                      initial_items:
+                        type: array
+                        maxItems: 128
+                        description: Conversation items sent before the first turn, up to 32 KiB of text in total. Assistant messages use output_text; developer and user messages use input_text.
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [type, role, content]
+                          properties:
+                            type:
+                              const: message
+                            role:
+                              type: string
+                              enum: [developer, user, assistant]
+                            content:
+                              type: array
+                              minItems: 1
+                              maxItems: 8
+                              items:
+                                type: object
+                                additionalProperties: false
+                                required: [type, text]
+                                properties:
+                                  type:
+                                    type: string
+                                    enum: [input_text, output_text]
+                                  text:
+                                    type: string
+                                    minLength: 1
                   examples:
                     - '{"mode":"agent","instructions":"Delegate private lookups to the controller."}'
                     - '{"mode":"agent","instructions":"Delegate private lookups to the controller.","voice":"ember"}'
+                    - '{"mode":"agent","instructions":"Answer briefly.","initial_items":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"Always answer in Brazilian Portuguese."}]}]}'
             encoding:
               sdp:
                 contentType: text/plain

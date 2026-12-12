@@ -1241,6 +1241,40 @@ or `juniper`.
 OmniRoute sends the instructions and any selected voice in the initial Codex
 call setup. Omit `voice` to use the provider's default.
 
+The optional `initial_items` field seeds the conversation before the first
+turn, for example with a fixed reply language or earlier chat history. It takes
+up to 128 messages with up to 32 KiB of text in total. Each message is
+`{"type":"message","role":"developer"|"user"|"assistant","content":[{"type":"input_text","text":"…"}]}`.
+Assistant messages use `output_text` instead of `input_text`. The provider
+also limits these items to about 8,192 tokens in total. For example:
+
+```json
+{
+  "mode": "agent",
+  "instructions": "Answer briefly.",
+  "initial_items": [
+    {
+      "type": "message",
+      "role": "developer",
+      "content": [{ "type": "input_text", "text": "Always answer in Brazilian Portuguese." }]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [{ "type": "input_text", "text": "My order number is 4821." }]
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "content": [{ "type": "output_text", "text": "Noted." }]
+    }
+  ]
+}
+```
+
+Instructions and startup items cannot change after the call starts. To add
+information later, send `session.context.append` over the controller socket.
+
 1. Read the `200` response as `application/sdp` and apply it to the original
    peer immediately. Keep its outgoing audio track muted while ICE connects.
    The provider may require the peer to establish media before it accepts the
@@ -1262,18 +1296,18 @@ call setup. Omit `voice` to use the provider's default.
 The controller exchanges JSON text messages. OmniRoute accepts one connected
 controller and keeps one outstanding delegation per call.
 
-| From      | Message                                                     | Meaning                                                                                                                          |
-| --------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| OmniRoute | `{"type":"controller.registered"}`                          | The backend owns the control slot.                                                                                               |
-| OmniRoute | `{"type":"provider.ready"}`                                 | The provider sideband is attached.                                                                                               |
-| OmniRoute | `{"type":"provider.unavailable"}`                           | The provider sideband disconnected and may reconnect.                                                                            |
-| OmniRoute | `{"type":"agent.ready"}`                                    | The controller and provider sideband are both ready.                                                                             |
-| OmniRoute | `{"type":"delegation.created","request_id":"…","task":"…"}` | Process the task and keep the case-sensitive request ID for the result.                                                          |
-| Backend   | `{"type":"delegation.result","request_id":"…","text":"…"}`  | Supply speakable result text for the outstanding delegation.                                                                     |
-| OmniRoute | `{"type":"delegation.ack","request_id":"…"}`                | OmniRoute completed the WebSocket writes for the result. Verify playback on the audio client when needed.                        |
-| Backend   | `{"type":"session.context.append","text":"…"}`              | Append speakable context to the call. Use `session.instructions` in the multipart offer for startup instructions.                |
-| Backend   | `{"type":"session.close"}`                                  | End the controller session and request provider hang-up when the sideband is available. Always close the WebRTC peer on hang-up. |
-| OmniRoute | `{"type":"error","code":"…"}`                               | A control error. Terminal errors are followed by a WebSocket close.                                                              |
+| From      | Message                                                      | Meaning                                                                                                                                                                                                                                                          |
+| --------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OmniRoute | `{"type":"controller.registered"}`                           | The backend owns the control slot.                                                                                                                                                                                                                               |
+| OmniRoute | `{"type":"provider.ready"}`                                  | The provider sideband is attached.                                                                                                                                                                                                                               |
+| OmniRoute | `{"type":"provider.unavailable"}`                            | The provider sideband disconnected and may reconnect.                                                                                                                                                                                                            |
+| OmniRoute | `{"type":"agent.ready"}`                                     | The controller and provider sideband are both ready.                                                                                                                                                                                                             |
+| OmniRoute | `{"type":"delegation.created","request_id":"…","task":"…"}`  | Process the task and keep the case-sensitive request ID for the result.                                                                                                                                                                                          |
+| Backend   | `{"type":"delegation.result","request_id":"…","text":"…"}`   | Supply speakable result text for the outstanding delegation.                                                                                                                                                                                                     |
+| OmniRoute | `{"type":"delegation.ack","request_id":"…"}`                 | OmniRoute completed the WebSocket writes for the result. Verify playback on the audio client when needed.                                                                                                                                                        |
+| Backend   | `{"type":"session.context.append","text":"…","channel":"…"}` | Append context to the call. The optional `channel` is `speakable` (default), which the model may speak at once, or `commentary`, which it keeps silently and uses when asked. Use `instructions` and `initial_items` in the multipart offer for startup context. |
+| Backend   | `{"type":"session.close"}`                                   | End the controller session and request provider hang-up when the sideband is available. Always close the WebRTC peer on hang-up.                                                                                                                                 |
+| OmniRoute | `{"type":"error","code":"…"}`                                | A control error. Terminal errors are followed by a WebSocket close.                                                                                                                                                                                              |
 
 Each task, result and context update is limited to 16 KiB in UTF-8. A call has
 up to two minutes to resolve an outstanding delegation. If the controller

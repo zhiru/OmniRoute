@@ -28,10 +28,45 @@ const MAX_AGENT_BODY_BYTES = 80 * 1024;
 const MAX_INSTRUCTIONS_BYTES = 8 * 1024;
 const SIGNALING_HEADERS = { ...CORS_HEADERS, "Cache-Control": "no-store" };
 
+const MAX_INITIAL_ITEMS = 128;
+// Codex caps startup items at 8192 estimated tokens in total (~4 bytes each).
+const MAX_INITIAL_ITEMS_TEXT_BYTES = 32 * 1024;
+
+const initialItemSchema = z
+  .strictObject({
+    type: z.literal("message"),
+    role: z.enum(["developer", "user", "assistant"]),
+    content: z
+      .array(
+        z.strictObject({
+          type: z.enum(["input_text", "output_text"]),
+          text: z.string().min(1),
+        })
+      )
+      .min(1)
+      .max(8),
+  })
+  .refine(({ role, content }) =>
+    content.every(({ type }) => type === (role === "assistant" ? "output_text" : "input_text"))
+  );
+
+const initialItemsSchema = z
+  .array(initialItemSchema)
+  .max(MAX_INITIAL_ITEMS)
+  .refine(
+    (items) =>
+      items.reduce(
+        (total, item) =>
+          total + item.content.reduce((sum, part) => sum + Buffer.byteLength(part.text), 0),
+        0
+      ) <= MAX_INITIAL_ITEMS_TEXT_BYTES
+  );
+
 const agentSessionSchema = z.strictObject({
   mode: z.literal("agent"),
   instructions: z.string().refine((value) => Buffer.byteLength(value) <= MAX_INSTRUCTIONS_BYTES),
   voice: z.enum(CODEX_LIVE_VOICES).optional(),
+  initial_items: initialItemsSchema.optional(),
 });
 
 type SignalingOffer = { sdp: string; agent?: z.infer<typeof agentSessionSchema> };
@@ -78,9 +113,9 @@ function invalidAgentOffer(): Response {
     400,
     "invalid_agent_offer",
     "Expected sdp and session text fields, with mode agent, up to 8 KiB of instructions, " +
-      "and an optional supported voice (" +
+      "an optional supported voice (" +
       CODEX_LIVE_VOICES.join(", ") +
-      ")"
+      ") and optional initial_items (up to 128 messages, 32 KiB of text)"
   );
 }
 
@@ -256,12 +291,13 @@ async function exchangeOffer(
       resources.agentCall = registration;
     }
 
-    const { instructions, voice } = offer.agent ?? {};
+    const { instructions, voice, initial_items: initialItems } = offer.agent ?? {};
     const result = await dependencies.createCall({
       sdp: offer.sdp,
       account: authorization.account,
       instructions,
       voice,
+      initialItems,
       signal: request.signal,
     });
     const interrupted = startSideband(
