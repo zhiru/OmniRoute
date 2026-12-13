@@ -807,6 +807,8 @@ async function handleChatCoreInner({
   const releaseTurnExecution = turnExecution.release;
   let turnExecutionHandedOffToStream = false;
   let drainUnpersistedHttpAttempts = () => {};
+  // Set once the stream controller exists; see releaseClientAbortListener in streamHandler.ts.
+  let releaseClientAbortListener = () => {};
 
   // Preserve chatCore's canonical formatting while the guarded body remains byte-stable.
   // prettier-ignore
@@ -1521,11 +1523,12 @@ async function handleChatCoreInner({
       ? { limit: dotHooshModel.contextWindow, specific: true }
       : resolveTokenLimit(provider, effectiveModel);
   let contextLimit = ownTokenLimit.limit;
-  // False when `contextLimit` is only a passthrough provider's unsourced default for a model it
-  // has no data for (resolveTokenLimit().placeholder): the upstream may serve a far larger window,
-  // so the number must neither reject the request nor trigger compaction. An explicit
+  // False for an unsourced contextLimit: a passthrough placeholder for a model without data
+  // (resolveTokenLimit().placeholder), or the step 5 generic default (specific: false) for an
+  // unregistered provider and a model with no known family. The upstream may serve a much larger
+  // window, so enforcing this number could wrongly reject or compact the request. An explicit
   // max_input_tokens cap (effectiveInputCap) and a combo's own context_length stay enforced.
-  let contextLimitEnforced = !ownTokenLimit.placeholder;
+  let contextLimitEnforced = ownTokenLimit.specific;
   const contextWindowChecksDisabled = areContextWindowChecksDisabled();
   const effectiveInputCap = contextWindowChecksDisabled
     ? null
@@ -2193,7 +2196,8 @@ async function handleChatCoreInner({
           comboContextLength,
         });
         contextLimit = resolved.limit;
-        contextLimitEnforced = !resolved.placeholder;
+        // "fallback" is the generic default when the target and siblings lack a sourced window.
+        contextLimitEnforced = !resolved.placeholder && resolved.source !== "fallback";
         log?.info?.(
           "CONTEXT",
           `Combo context limit: ${resolved.limit} (source=${resolved.source})`
@@ -2946,6 +2950,7 @@ async function handleChatCoreInner({
     clientAbortSignal: clientRawRequest?.signal,
     allowCompletedToolHandoffGrace: isCodexResponsesEcho,
   });
+  releaseClientAbortListener = streamController.releaseClientAbortListener;
 
   const dedupRequestBody: Record<string, unknown> = {
     ...translatedBody,
@@ -4001,6 +4006,11 @@ async function handleChatCoreInner({
     if (!turnExecutionHandedOffToStream) {
       try {
         drainUnpersistedHttpAttempts();
+      } catch {}
+      // No stream took the turn, so nothing will end the controller: drop its client-abort
+      // listener here or the request stays reachable from a pinned combo abort signal.
+      try {
+        releaseClientAbortListener();
       } catch {}
       releaseTurnExecution();
     }
