@@ -1,6 +1,6 @@
+import { realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 
 export const defaultBaseUrl = "http://127.0.0.1:20128";
@@ -323,7 +323,7 @@ async function main() {
   console.log(JSON.stringify(stats));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   main().catch((error) => {
     const detail = error instanceof SmokeError ? error.message : "The test could not finish.";
     console.error("Codex Live WebRTC smoke test failed. " + detail);

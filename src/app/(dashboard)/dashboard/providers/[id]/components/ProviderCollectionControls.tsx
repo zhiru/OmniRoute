@@ -3,12 +3,40 @@
 import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { Table } from "@omniroute/ui-kit/table";
+import { Popover, PopoverContent, PopoverTrigger } from "@omniroute/ui-kit/popover";
 import { Button, Select } from "@/shared/components";
 import { providerText } from "../providerPageHelpers";
 
 export type CollectionView = "list" | "cards" | "table";
 export type CollectionPageSize = number | "all";
 export const COLLECTION_PAGE_SIZES = [10, 15, 20, 25, 50, 100, "all"] as const;
+
+export function CollectionFilters({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm">
+          {label}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label={label}
+        className={`flex max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-3rem)] flex-wrap overflow-y-auto p-3 ${className}`}
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export function CollectionViewControls({
   view,
@@ -146,12 +174,14 @@ export function CollectionLayout({
   view,
   columns,
   headers,
+  tableLabel,
   children,
   empty = false,
 }: {
   view: CollectionView;
   columns: number;
   headers: string[];
+  tableLabel: string;
   children: ReactNode;
   empty?: boolean;
   className?: string;
@@ -159,8 +189,13 @@ export function CollectionLayout({
   if (empty) return <div className="rounded-lg border border-border">{children}</div>;
   if (view === "table")
     return (
-      <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-        <Table className="w-full min-w-[800px] text-left text-sm">
+      <div className="max-w-full overflow-x-auto">
+        <Table
+          variant="plain"
+          aria-label={tableLabel}
+          scrollbarLabel={tableLabel}
+          className="w-full min-w-[800px] text-left text-sm"
+        >
           <thead className="bg-bg-subtle">
             <tr>
               {headers.map((h) => (

@@ -58,6 +58,7 @@ type ConnectionsHeaderToolbarProps = {
   onOpenImportAgy?: () => void;
   onOpenImportGemini: () => void;
   onOpenImportGrokCli: () => void;
+  onOpenImportMistralVibe?: () => void;
   t: ProviderMessageTranslator;
 };
 
@@ -109,6 +110,7 @@ export default function ConnectionsHeaderToolbar({
   onOpenImportAgy,
   onOpenImportGemini,
   onOpenImportGrokCli,
+  onOpenImportMistralVibe,
   t,
 }: ConnectionsHeaderToolbarProps) {
   return (
@@ -216,9 +218,8 @@ export default function ConnectionsHeaderToolbar({
               {codexSettingsLoadError ? (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="2xs"
                   onClick={() => void loadCodexSettings()}
-                  className="h-6 min-h-0 px-2 text-[11px]"
                   title={codexSettingsLoadError}
                 >
                   {providerText(t, "retry", "Retry")}
@@ -430,6 +431,16 @@ export default function ConnectionsHeaderToolbar({
                     onClick={() => gateConnectionFlow(onOpenImportAgy)}
                   >
                     {providerText(t, "importAgyAuth", "Import auth")}
+                  </Button>
+                )}
+                {providerId === "mistral-vibe" && onOpenImportMistralVibe && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="upload_file"
+                    onClick={() => gateConnectionFlow(onOpenImportMistralVibe)}
+                  >
+                    {providerText(t, "importMistralVibeAuth", "Import auth")}
                   </Button>
                 )}
               </>

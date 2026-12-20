@@ -117,7 +117,7 @@ test("waits for a running invocation (flock) instead of racing it", async () => 
   assert.equal(r.status, 0, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
   assert.match(r.stderr, WAITING_RE);
   assert.match(r.stdout, /hooks: ativos/);
-  assert.ok(existsSync(join(main, ".claude", "worktrees", "waits")));
+  assert.ok(existsSync(join(main, ".worktrees", "waits")));
 });
 
 test("two concurrent invocations both succeed", async () => {
@@ -129,8 +129,8 @@ test("two concurrent invocations both succeed", async () => {
   assert.equal(a.status, 0, `alpha stdout:\n${a.stdout}\nstderr:\n${a.stderr}`);
   assert.equal(b.status, 0, `beta stdout:\n${b.stdout}\nstderr:\n${b.stderr}`);
   const list = git(main, "worktree", "list", "--porcelain");
-  assert.match(list, /\/\.claude\/worktrees\/alpha$/m);
-  assert.match(list, /\/\.claude\/worktrees\/beta$/m);
+  assert.match(list, /\/\.worktrees\/alpha$/m);
+  assert.match(list, /\/\.worktrees\/beta$/m);
   assert.ok(branchExists(main, "fix/alpha"));
   assert.ok(branchExists(main, "fix/beta"));
 });
@@ -165,8 +165,7 @@ test("rolls the branch back when the worktree could not be created", () => {
   const { main } = makeFixture();
   // A regular file where the worktrees directory should be: `git worktree add -b` creates
   // the branch first, then fails to create the leading directories.
-  mkdirSync(join(main, ".claude"));
-  writeFileSync(join(main, ".claude", "worktrees"), "blocker\n");
+  writeFileSync(join(main, ".worktrees"), "blocker\n");
   const r = runScript(main, "fix/orphan");
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /rollback/i);
@@ -176,8 +175,7 @@ test("rolls the branch back when the worktree could not be created", () => {
 test("never deletes a branch that already existed before the failed run", () => {
   const { main } = makeFixture();
   git(main, "branch", "fix/mine", `origin/${BASE}`);
-  mkdirSync(join(main, ".claude"));
-  writeFileSync(join(main, ".claude", "worktrees"), "blocker\n");
+  writeFileSync(join(main, ".worktrees"), "blocker\n");
   const r = runScript(main, "fix/mine");
   assert.notEqual(r.status, 0);
   assert.ok(branchExists(main, "fix/mine"), "pre-existing branch must survive");

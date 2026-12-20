@@ -30,6 +30,8 @@ import {
   useContextWindowOverrideEditor,
 } from "./ContextWindowOverrideEditor";
 import ModelEndpointTagsEditor, { type ModelEndpointEditorInfo } from "./ModelEndpointTagsEditor";
+import ModelVisionOverrideEditor from "./ModelVisionOverrideEditor";
+import { CollectionFilters } from "./ProviderCollectionControls";
 
 // ---------------------------------------------------------------------------
 // Shared prop types
@@ -272,14 +274,12 @@ export function ModelVisibilityToolbar({
       <>
         <div className="mb-3 grid grid-cols-1 items-center gap-3 rounded-xl border border-border bg-surface p-3 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
           {search}
-          <details className="relative rounded-lg border border-border px-3 py-2 text-sm">
-            <summary className="cursor-pointer font-medium">
-              {providerText(t, "collectionFilters", "Filters")}
-            </summary>
-            <div className="absolute right-0 top-full z-30 mt-2 flex w-80 max-w-[calc(100vw-3rem)] flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-3 shadow-xl">
-              {filters}
-            </div>
-          </details>
+          <CollectionFilters
+            label={providerText(t, "collectionFilters", "Filters")}
+            className="w-80 items-center gap-3"
+          >
+            {filters}
+          </CollectionFilters>
           {collectionControls}
         </div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
@@ -304,7 +304,14 @@ export function ModelVisibilityToolbar({
 
 export interface ModelRowProps {
   collectionView?: "list" | "cards" | "table";
-  model: { id: string; name?: string; source?: string; isHidden?: boolean };
+  model: {
+    id: string;
+    name?: string;
+    source?: string;
+    isHidden?: boolean;
+    /** Built-in model absent from the provider's authoritative synced catalog. */
+    liveCatalogMissing?: boolean;
+  };
   fullModel: string;
   provider: string;
   alias?: string;
@@ -331,6 +338,11 @@ export interface ModelRowProps {
   contextWindowOverride?: number | null;
   onSaveContextWindowOverride?: (modelId: string, value: number | null) => Promise<void>;
   savingContextOverride?: boolean;
+  // Manual "Vision capable" override (#23363), same control as compatible rows.
+  // Opt-in: without the callback no checkbox renders.
+  visionOverride?: boolean | null;
+  onSaveVisionOverride?: (modelId: string, value: boolean | null) => Promise<boolean>;
+  savingVisionOverride?: boolean;
   endpointInfo?: ModelEndpointEditorInfo;
 }
 
@@ -360,6 +372,9 @@ export default function ModelRow({
   contextWindowOverride,
   onSaveContextWindowOverride,
   savingContextOverride,
+  visionOverride,
+  onSaveVisionOverride,
+  savingVisionOverride,
   endpointInfo,
 }: ModelRowProps) {
   const isHidden = Boolean(model.isHidden);
@@ -428,6 +443,19 @@ export default function ModelRow({
   const metadata = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-6">
       <ModelSourceBadge source={model.source} />
+      {model.liveCatalogMissing && (
+        <Badge
+          variant="warning"
+          size="sm"
+          title={providerText(
+            t,
+            "liveCatalogMissingHint",
+            "The provider's live model list no longer includes this model, so requests to it are rejected."
+          )}
+        >
+          {providerText(t, "liveCatalogMissing", "Not in live catalog")}
+        </Badge>
+      )}
       {onSaveContextWindowOverride && (
         <ContextWindowOverrideField
           editor={contextEditor}
@@ -494,6 +522,13 @@ export default function ModelRow({
               <span>{providerText(t, "blacklistModel", "Blacklist")}</span>
             </Button>
           )}
+          <ModelVisionOverrideEditor
+            modelId={model.id}
+            value={visionOverride}
+            onSave={onSaveVisionOverride}
+            saving={savingVisionOverride}
+            t={t}
+          />
           {onSaveContextWindowOverride && (
             <ContextWindowOverrideEditButton editor={contextEditor} t={t} />
           )}

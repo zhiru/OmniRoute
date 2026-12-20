@@ -318,6 +318,15 @@ function ConnectionRowContent({
   const quotaPanelSupported =
     supportsProviderQuota(String(connection.provider || ""), connection) &&
     isProviderQuotaVisible(connection);
+  const codexRefresh =
+    connection.provider === "codex" && !detailsOnly && onRefreshQuota ? (
+      <ConnectionQuotaRefreshButton
+        compact={quotaPanelSupported}
+        refreshing={quotaRefreshing}
+        state={quotaRefreshState}
+        onRefresh={onRefreshQuota}
+      />
+    ) : undefined;
   // Subscription/plan label from the usage cache (claude tier, antigravity
   // tier, grok subscription, …). Codex keeps its dedicated badge above. The
   // badge is quota-derived, so it disappears together with the quota strip
@@ -560,13 +569,7 @@ function ConnectionRowContent({
                 onToggle={onToggleQuotaVisibility}
               />
             )}
-            {connection.provider === "codex" && !detailsOnly && onRefreshQuota && (
-              <ConnectionQuotaRefreshButton
-                refreshing={quotaRefreshing}
-                state={quotaRefreshState}
-                onRefresh={onRefreshQuota}
-              />
-            )}
+            {!quotaPanelSupported && codexRefresh}
             {onToggleAutoSync && (
               <>
                 <span className="hidden text-text-muted/30 select-none sm:inline">|</span>
@@ -1051,7 +1054,8 @@ function ConnectionRowContent({
             connection={connection}
             cache={supplementalQuotaCache}
             refreshing={quotaRefreshing}
-            onRefresh={connection.provider === "codex" ? undefined : onRefreshQuota}
+            onRefresh={detailsOnly ? undefined : onRefreshQuota}
+            refreshAction={codexRefresh}
           />
         </div>
       ) : null}

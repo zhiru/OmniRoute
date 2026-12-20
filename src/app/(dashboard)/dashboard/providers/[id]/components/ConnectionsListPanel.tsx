@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CollectionFilters,
   CollectionViewControls,
   CollectionPagination,
   CollectionLayout,
@@ -183,7 +184,10 @@ function ConnectionRowsLayout({
   className,
   children,
 }: {
-  collection?: Pick<React.ComponentProps<typeof CollectionLayout>, "view" | "columns" | "headers">;
+  collection?: Pick<
+    React.ComponentProps<typeof CollectionLayout>,
+    "view" | "columns" | "headers" | "tableLabel"
+  >;
   empty?: boolean;
   className: string;
   children: React.ReactNode;
@@ -278,6 +282,7 @@ export default function ConnectionsListPanel({
   const layoutProps = {
     view: viewMode,
     columns,
+    tableLabel: t("connections"),
     headers: [
       providerText(t, "accountColumn", "Account"),
       providerText(t, "statusColumn", "Status"),
@@ -469,14 +474,12 @@ export default function ConnectionsListPanel({
   const searchToolbar = providerId === "codex" && (
     <div className="mb-3 grid grid-cols-1 items-center gap-3 rounded-xl border border-border bg-surface p-3 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
       {accountSearchInput}
-      <details className="relative rounded-lg border border-border px-3 py-2 text-sm">
-        <summary className="cursor-pointer font-medium">
-          {providerText(t, "collectionFilters", "Filters")}
-        </summary>
-        <div className="absolute right-0 top-full z-30 mt-2 flex w-72 max-w-[calc(100vw-3rem)] flex-wrap gap-2 rounded-xl border border-border bg-surface p-3 shadow-xl">
-          {filterPills}
-        </div>
-      </details>
+      <CollectionFilters
+        label={providerText(t, "collectionFilters", "Filters")}
+        className="w-72 gap-2"
+      >
+        {filterPills}
+      </CollectionFilters>
       <div className="flex flex-wrap items-center gap-2">
         {sortControl}
         {listControls}
