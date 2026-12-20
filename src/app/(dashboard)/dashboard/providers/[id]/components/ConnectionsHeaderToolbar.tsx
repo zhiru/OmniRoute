@@ -218,9 +218,8 @@ export default function ConnectionsHeaderToolbar({
               {codexSettingsLoadError ? (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="2xs"
                   onClick={() => void loadCodexSettings()}
-                  className="h-6 min-h-0 px-2 text-[11px]"
                   title={codexSettingsLoadError}
                 >
                   {providerText(t, "retry", "Retry")}

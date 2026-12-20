@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import ConnectionsListPanel from "@/app/(dashboard)/dashboard/providers/[id]/components/ConnectionsListPanel";
 
 vi.mock("@/app/(dashboard)/dashboard/providers/[id]/components/ConnectionRow", () => ({
@@ -83,8 +84,45 @@ describe("Codex account list controls", () => {
     render(<Harness filter="reset_credits" />);
     expect(screen.getAllByTestId("account-row")).toHaveLength(1);
     expect(screen.getByTestId("account-row").textContent).toBe("Account 3");
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     fireEvent.click(screen.getByRole("button", { name: "Inactive" }));
     expect(screen.getAllByTestId("account-row")[0].textContent).toBe("Account 1");
+  });
+  it("portals account filters and resets pagination and selection before closing with Escape", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <div style={{ overflow: "hidden" }}>
+        <Harness />
+      </div>
+    );
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(screen.getAllByRole("checkbox")[0]);
+    expect(screen.getByTestId("selection-count").textContent).toBe("10");
+    const trigger = screen.getByRole("button", { name: "Filters" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    expect(container.contains(panel)).toBe(false);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    await user.click(within(panel).getByRole("button", { name: "Inactive" }));
+    expect(screen.getByTestId("selection-count").textContent).toBe("0");
+    expect(screen.getAllByTestId("account-row")).toHaveLength(10);
+    expect(screen.getAllByTestId("account-row")[0].textContent).toBe("Account 1");
+    expect(screen.getByRole("button", { name: "Previous page" })).toHaveProperty("disabled", true);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.queryByRole("dialog", { name: "Filters" })).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await user.keyboard(" ");
+    expect(
+      within(screen.getByRole("dialog", { name: "Filters" }))
+        .getByRole("button", { name: "Inactive" })
+        .getAttribute("aria-pressed")
+    ).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.type(screen.getByRole("textbox"), "Account 999");
+    expect(screen.getAllByTestId("account-row")).toHaveLength(1);
+    expect(screen.getByTestId("account-row").textContent).toBe("Account 999");
   });
 });
 

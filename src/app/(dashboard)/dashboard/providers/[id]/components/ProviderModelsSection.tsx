@@ -615,6 +615,7 @@ export default function ProviderModelsSection({
         />
       )}
       <ModelLayout
+        tableLabel={t("availableModels")}
         {...(operationalList
           ? {
               view: collectionView,

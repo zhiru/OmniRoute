@@ -169,8 +169,10 @@ function listProps(tagged: boolean): Parameters<typeof ConnectionsListPanel>[0] 
   };
 }
 
+const ACCOUNT_ACTIONS_SELECTOR = "button[aria-label='Actions'][aria-haspopup='dialog']";
+
 async function openAccountActions(el: HTMLElement) {
-  const trigger = el.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");
+  const trigger = el.querySelector<HTMLButtonElement>(ACCOUNT_ACTIONS_SELECTOR);
   expect(trigger).not.toBeNull();
   await act(async () => trigger!.click());
   return document.querySelector<HTMLElement>("[role='dialog']")!;
@@ -288,7 +290,7 @@ describe("#16161 quota row action", () => {
     props.quotaRefreshingIds = new Set(["a"]);
     props.handleRefreshQuota = click;
     const el = await mount(<ConnectionsListPanel {...props} />);
-    const triggers = el.querySelectorAll<HTMLButtonElement>("button[aria-haspopup='dialog']");
+    const triggers = el.querySelectorAll<HTMLButtonElement>(ACCOUNT_ACTIONS_SELECTOR);
     expect(triggers).toHaveLength(2);
     const firstMenu = await openAccountActions(el);
     const firstButtons = refreshButtons(firstMenu);
