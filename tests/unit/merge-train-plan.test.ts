@@ -31,7 +31,7 @@ test("--plan prints the full step plan without touching anything and exits 0", a
   const { code, stdout } = await run(["--plan", "release/v9.9.9", "111", "222"]);
   assert.equal(code, 0);
   assert.match(stdout, /PLAN \(full\) — base=origin\/release\/v9\.9\.9 prs=111 222/);
-  assert.match(stdout, /worktree add \.claude\/worktrees\/merge-train-/);
+  assert.match(stdout, /worktree add \.worktrees\/merge-train-/);
   assert.match(stdout, /pull\/111\/head/);
   assert.match(stdout, /pull\/222\/head/);
   // the parity suite is fully enumerated in the plan
