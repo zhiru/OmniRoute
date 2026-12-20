@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import WebSocket from "ws";
 import {
@@ -308,7 +308,7 @@ async function main() {
   );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   main().catch((error) => {
     const detail = error instanceof SmokeError ? error.message : "The test could not finish.";
     console.error("Codex Live agent smoke test failed. " + detail);
