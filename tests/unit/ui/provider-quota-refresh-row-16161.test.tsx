@@ -20,6 +20,8 @@ vi.mock("next-intl", () => ({
       quotaConnectionRefreshFailed:
         "Quota check finished, but the account list could not be refreshed.",
       quotaRefresh: "Refresh usage",
+      quotaDetails: "Usage details",
+      quotaNoData: "No usage data yet",
     };
     let text = labels[key] ?? key;
     for (const [name, value] of Object.entries(values ?? {}))
@@ -86,10 +88,10 @@ function rowProps(overrides: Partial<ConnectionRowProps> = {}): ConnectionRowPro
 }
 
 function refreshButtons(el: ParentNode) {
-  return Array.from(el.querySelectorAll<HTMLButtonElement>("button")).filter(
-    (b) =>
-      b.textContent?.includes("Refresh current quota") || b.textContent?.includes("Checking quota…")
-  );
+  return Array.from(el.querySelectorAll<HTMLButtonElement>("button")).filter((button) => {
+    const name = button.getAttribute("aria-label") ?? button.textContent;
+    return name?.includes("Refresh current quota") || name?.includes("Checking quota…");
+  });
 }
 
 function listProps(tagged: boolean): Parameters<typeof ConnectionsListPanel>[0] {
@@ -183,6 +185,7 @@ describe("#16161 quota row action", () => {
         <ConnectionRow
           {...rowProps({
             codexViewMode,
+            quotaCache: { ...valid, bankedResetCredits: 2 },
             onRefreshQuota: click,
             quotaRefreshState: { status: "partial", missingWindows: ["weekly"] },
           })}
@@ -202,24 +205,42 @@ describe("#16161 quota row action", () => {
       });
       const menu = await openAccountActions(el);
       expect(refreshButtons(document)).toHaveLength(1);
+      expect(el.querySelector("button[aria-label='Refresh usage']")).toBeNull();
       expect(menu.querySelector("[role='status']")?.textContent).toContain("7d quota unavailable");
       act(() => refreshButtons(menu)[0].click());
       expect(click).toHaveBeenCalledTimes(1);
     }
   );
 
-  it.each([true, false])(
-    "A10 provides exactly one Codex action when quotaVisible=%s",
-    async (quotaVisible) => {
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "A10 provides exactly one Codex action when isCodex=%s and quotaVisible=%s",
+    async (isCodex, quotaVisible) => {
       const click = vi.fn();
       const el = await mount(
         <ConnectionRow
-          {...rowProps({ connection: { ...account, quotaVisible }, onRefreshQuota: click })}
+          {...rowProps({
+            isCodex,
+            connection: { ...account, quotaVisible },
+            onRefreshQuota: click,
+          })}
         />
       );
-      const menu = await openAccountActions(el);
-      const buttons = refreshButtons(menu);
+      const actions = isCodex ? await openAccountActions(el) : el;
+      const buttons = refreshButtons(actions);
       expect(buttons).toHaveLength(1);
+      const details = el.querySelector("button[aria-label='Usage details']");
+      if (quotaVisible && !isCodex) {
+        expect(details?.parentElement?.contains(buttons[0])).toBe(true);
+        expect(buttons[0].getAttribute("aria-label")).toBe("Refresh current quota");
+      } else {
+        expect(details).toBeNull();
+        expect(buttons[0].textContent).toContain("Refresh current quota");
+      }
       // The hint is the kit tooltip of the button, not a native title.
       expect(await readButtonTooltip(buttons[0])).toContain("without spending reset credits");
       expect(el.querySelector("button[aria-label='Refresh usage']")).toBeNull();
@@ -228,6 +249,62 @@ describe("#16161 quota row action", () => {
       expect(click).toHaveBeenCalledTimes(1);
     }
   );
+
+  it("offers the first Codex read next to the empty usage message", async () => {
+    const click = vi.fn();
+    const el = await mount(
+      <ConnectionRow {...rowProps({ isCodex: false, quotaCache: null, onRefreshQuota: click })} />
+    );
+    const buttons = refreshButtons(el);
+    expect(buttons).toHaveLength(1);
+    const message = Array.from(el.querySelectorAll("span")).find(
+      (span) => span.textContent === "No usage data yet"
+    );
+    expect(message?.parentElement?.contains(buttons[0])).toBe(true);
+    act(() => buttons[0].click());
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the first Codex read in the account menu without cached quota", async () => {
+    const click = vi.fn();
+    const el = await mount(
+      <ConnectionRow {...rowProps({ quotaCache: null, onRefreshQuota: click })} />
+    );
+    const menu = await openAccountActions(el);
+    const buttons = refreshButtons(menu);
+    expect(buttons).toHaveLength(1);
+    act(() => buttons[0].click());
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes only the selected Codex account from its account menu", async () => {
+    const click = vi.fn();
+    const props = listProps(false);
+    props.connections = [
+      ...props.connections,
+      { ...account, id: "b", name: "Second Codex", priority: 2 },
+    ];
+    props.quotaByConnectionId = { a: valid, b: valid };
+    props.quotaRefreshingIds = new Set(["a"]);
+    props.handleRefreshQuota = click;
+    const el = await mount(<ConnectionsListPanel {...props} />);
+    const triggers = el.querySelectorAll<HTMLButtonElement>("button[aria-haspopup='dialog']");
+    expect(triggers).toHaveLength(2);
+    const firstMenu = await openAccountActions(el);
+    const firstButtons = refreshButtons(firstMenu);
+    expect(firstButtons).toHaveLength(1);
+    expect(firstButtons[0].getAttribute("aria-busy")).toBe("true");
+    act(() => firstButtons[0].click());
+    expect(click).not.toHaveBeenCalled();
+    await act(async () => triggers[0].click());
+    await act(async () => triggers[1].click());
+    const secondMenu = document.querySelector<HTMLElement>("[role='dialog']:not([hidden])")!;
+    const secondButtons = refreshButtons(secondMenu);
+    expect(secondButtons).toHaveLength(1);
+    expect(refreshButtons(document)).toHaveLength(2);
+    act(() => secondButtons[0].click());
+    expect(click).toHaveBeenCalledExactlyOnceWith("b");
+  });
 
   it("A10 exposes a disabled busy action and accessible status", async () => {
     const click = vi.fn();
