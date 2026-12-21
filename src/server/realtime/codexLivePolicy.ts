@@ -2,8 +2,8 @@ import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 import { OAUTH_ENDPOINTS } from "@omniroute/open-sse/config/constants.ts";
 import {
-  CODEX_LIVE_MODEL,
-  CODEX_LIVE_MODEL_ID,
+  resolveCodexLiveModel,
+  type CodexLiveTarget,
   CODEX_LIVE_SIGNALING_ENDPOINT,
 } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import {
@@ -50,7 +50,7 @@ import { checkAndRefreshToken } from "@/sse/services/tokenRefresh";
 const PROVIDER = "codex";
 const SIDEBAND_PROXY_TARGET = "https://api.openai.com/v1/live/";
 const CALL_PATH = CODEX_LIVE_SIGNALING_ENDPOINT.path;
-const modelQuery = z.tuple([z.literal(CODEX_LIVE_MODEL_ID)]);
+const modelQuery = z.tuple([z.string()]);
 const MAX_CONCURRENT_CODEX_LIVE_CALLS = 64;
 const connectionPin = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
 const callSlots = getProcessStore("codex-live-call-slots", () => ({
@@ -67,6 +67,7 @@ export interface CodexLiveControlGrant {
 type CodexLiveCallAuthorization =
   | {
       ok: true;
+      model: CodexLiveTarget["model"];
       account: {
         accessToken: string;
         accountId: string;
@@ -150,7 +151,7 @@ function matchesKeyIpAllowlist(ip: string | null, entries: string[]): boolean {
   return allowlist.check(ip, isIP(ip) === 4 ? "ipv4" : "ipv6");
 }
 
-function hasUnsupportedKeyLimit(info: ApiKeyMetadata): boolean {
+function hasUnsupportedKeyLimit(info: ApiKeyMetadata, target: CodexLiveTarget): boolean {
   const quota = getKeyQuotaLimits(info.id);
   const budget = getBudget(info.id);
   const team = getActiveBillingTeamForApiKey(info.id);
@@ -160,8 +161,9 @@ function hasUnsupportedKeyLimit(info: ApiKeyMetadata): boolean {
     info.fiveHourUsageLimitUsd,
   ];
   const tokenLimits = [
-    ...getTokenLimitsForRequest(info.id, PROVIDER, CODEX_LIVE_MODEL),
-    ...getTokenLimitsForRequest(info.id, PROVIDER, CODEX_LIVE_MODEL_ID),
+    ...getTokenLimitsForRequest(info.id, PROVIDER, target.model),
+    ...getTokenLimitsForRequest(info.id, PROVIDER, target.id),
+    ...getTokenLimitsForRequest(info.id, PROVIDER, target.alias),
   ];
   return [
     info.usageLimitEnabled && keyUsageLimits.some((value) => Number(value) > 0),
@@ -185,7 +187,7 @@ function hasUnsupportedKeyLimit(info: ApiKeyMetadata): boolean {
   ].some(Boolean);
 }
 
-async function checkKey(request: Request, key: string, url: URL) {
+async function checkKey(request: Request, key: string, url: URL, target: CodexLiveTarget) {
   request.signal.throwIfAborted();
   const ipRejection = checkSignalingIp(request);
   if (ipRejection) return ipRejection;
@@ -199,7 +201,7 @@ async function checkKey(request: Request, key: string, url: URL) {
   });
   const { policy, allowedConnections, rejection } = await enforceApiKeyPolicyWithScope(
     policyRequest,
-    CODEX_LIVE_MODEL_ID,
+    target.id,
     {
       directModelDispatch: true,
       codexWebRtcAdmission: true,
@@ -210,17 +212,17 @@ async function checkKey(request: Request, key: string, url: URL) {
   if (policy.apiKey !== key || !info?.id || info.revokedAt) {
     return errorResponse(401, "Invalid API key");
   }
-  const restriction = checkKeyRestrictions(request, info);
+  const restriction = checkKeyRestrictions(request, info, target);
   if (restriction) return restriction;
   // A direct SDP exchange never dispatches a combo. Do not inherit its model allow decision.
-  if (!(await isModelAllowedForKey(key, CODEX_LIVE_MODEL_ID, CODEX_LIVE_MODEL_ID, info.id))) {
+  if (!(await isModelAllowedForKey(key, target.id, target.id, info.id))) {
     return errorResponse(403, "Codex WebRTC model is not allowed for this API key");
   }
   if (info.codexServiceMode && info.codexServiceMode !== "inherit") {
     return errorResponse(403, "Codex WebRTC does not support API keys with a forced service tier");
   }
   // Generation events and the media lifetime are outside the HTTP proxy's control.
-  if (hasUnsupportedKeyLimit(info)) {
+  if (hasUnsupportedKeyLimit(info, target)) {
     return errorResponse(
       403,
       "This API key has limits that require a gateway-managed Realtime session"
@@ -229,7 +231,11 @@ async function checkKey(request: Request, key: string, url: URL) {
   return { info, allowedConnections };
 }
 
-function checkKeyRestrictions(request: Request, info: LiveApiKeyMetadata): Response | null {
+function checkKeyRestrictions(
+  request: Request,
+  info: LiveApiKeyMetadata,
+  target: CodexLiveTarget
+): Response | null {
   if (!matchesKeyIpAllowlist(trustedSignalingIp(request), info.ipAllowlist ?? [])) {
     return errorResponse(403, "Caller IP is outside this API key's allowlist");
   }
@@ -241,8 +247,9 @@ function checkKeyRestrictions(request: Request, info: LiveApiKeyMetadata): Respo
   }
   if (
     info.forcedModel &&
-    info.forcedModel !== CODEX_LIVE_MODEL_ID &&
-    info.forcedModel !== CODEX_LIVE_MODEL
+    info.forcedModel !== target.id &&
+    info.forcedModel !== target.alias &&
+    info.forcedModel !== target.model
   ) {
     return errorResponse(403, "Codex WebRTC model conflicts with the API key's forced model");
   }
@@ -298,7 +305,8 @@ function resolveConnectProxyUrl(
 
 function checkConnection(
   connection: Record<string, unknown> | null,
-  connectionId: string
+  connectionId: string,
+  target: CodexLiveTarget
 ): Response | null {
   if (
     !connection ||
@@ -309,16 +317,23 @@ function checkConnection(
     return errorResponse(503, "Codex OAuth connection is unavailable for WebRTC");
   }
   const data = (connection.providerSpecificData ?? {}) as Record<string, unknown>;
-  if (data.baseUrl || isModelExcludedByConnection(CODEX_LIVE_MODEL, data)) {
+  if (
+    data.baseUrl ||
+    isModelExcludedByConnection(target.id, data) ||
+    isModelExcludedByConnection(target.alias, data)
+  ) {
     return errorResponse(503, "Configured connection routing does not support Codex WebRTC");
   }
-  if (hasUnsupportedConnectionLimits(connection)) {
+  if (hasUnsupportedConnectionLimits(connection, target)) {
     return errorResponse(503, "Codex connection limits require a gateway-managed Realtime session");
   }
   return null;
 }
 
-function hasUnsupportedConnectionLimits(connection: Record<string, unknown>): boolean {
+function hasUnsupportedConnectionLimits(
+  connection: Record<string, unknown>,
+  target: CodexLiveTarget
+): boolean {
   const limits = connection.rateLimitOverrides as Record<string, unknown> | null | undefined;
   const modelConcurrency = limits?.modelConcurrency as Record<string, unknown> | undefined;
   return (
@@ -331,8 +346,9 @@ function hasUnsupportedConnectionLimits(connection: Record<string, unknown>): bo
       limits?.minTime,
       limits?.maxConcurrent,
       limits?.newSessionMaxConcurrent,
-      modelConcurrency?.[CODEX_LIVE_MODEL],
-      modelConcurrency?.[CODEX_LIVE_MODEL_ID],
+      modelConcurrency?.[target.model],
+      modelConcurrency?.[target.id],
+      modelConcurrency?.[target.alias],
     ].some((value) => Number(value) > 0)
   );
 }
@@ -343,6 +359,7 @@ function getCallerKey(request: Request): string | undefined {
 }
 
 function createControlGrant({
+  target,
   keyId,
   accountId,
   fence,
@@ -350,6 +367,7 @@ function createControlGrant({
   proxyConfig,
   sidebandProxyConfig,
 }: {
+  target: CodexLiveTarget;
   keyId: string;
   accountId: string;
   fence: CodexConnectionFence;
@@ -365,8 +383,8 @@ function createControlGrant({
         if (!key) return errorResponse(401, "Codex WebRTC requires a Bearer API key");
         // Control keeps the same model and endpoint policy used to issue the call.
         const url = new URL(CALL_PATH, request.url);
-        url.searchParams.set("model", CODEX_LIVE_MODEL_ID);
-        const scope = await checkKey(request, key, url);
+        url.searchParams.set("model", target.id);
+        const scope = await checkKey(request, key, url, target);
         if (scope instanceof Response) return scope;
         if (
           scope.info.id !== keyId ||
@@ -396,7 +414,7 @@ function createControlGrant({
         ) {
           return errorResponse(503, "Codex OAuth connection is unavailable for WebRTC");
         }
-        return checkConnection(current, connectionId);
+        return checkConnection(current, connectionId, target);
       } catch {
         return errorResponse(503, "Codex WebRTC authorization unavailable");
       }
@@ -419,25 +437,33 @@ function parseCallRequest(request: Request) {
   if (request.method !== "POST" || ![CALL_PATH, `/api${CALL_PATH}`].includes(url.pathname)) {
     return errorResponse(404, "Codex WebRTC endpoint not found");
   }
-  if (!modelQuery.safeParse(url.searchParams.getAll("model")).success) {
-    return errorResponse(400, `Set model to ${CODEX_LIVE_MODEL_ID} for Codex WebRTC`);
+  const parsed = modelQuery.safeParse(url.searchParams.getAll("model"));
+  const requested = parsed.success ? parsed.data[0] : "";
+  const target = resolveCodexLiveModel(PROVIDER, requested);
+  if (!target || requested === target.model) {
+    return errorResponse(400, "Set model to a supported codex/ or cx/ Live model for Codex WebRTC");
   }
+  // Both prefixes must be authorized and rechecked against the same model.
+  url.searchParams.set("model", target.id);
   const pin = request.headers.get("x-omniroute-connection");
   if (pin !== null && !connectionPin.safeParse(pin).success) {
     return errorResponse(400, "Invalid Codex connection pin");
   }
 
-  return { key, url, pin };
+  return { key, url, pin, target };
 }
 
 async function selectCallCredentials(
   info: LiveApiKeyMetadata,
   allowedConnections: string[] | null,
-  pin: string | null
+  pin: string | null,
+  target: CodexLiveTarget
 ) {
   if (
-    (await getCachedComboByName(CODEX_LIVE_MODEL_ID)) ||
-    (await getCachedComboForModel(CODEX_LIVE_MODEL_ID))
+    (await getCachedComboByName(target.id)) ||
+    (await getCachedComboForModel(target.id)) ||
+    (await getCachedComboByName(target.alias)) ||
+    (await getCachedComboForModel(target.alias))
   ) {
     return errorResponse(400, "Select the native Codex WebRTC model without a combo alias");
   }
@@ -447,7 +473,7 @@ async function selectCallCredentials(
   const eligibleIds = inventory.flatMap((connection) => {
     const id = String(connection.id ?? "");
     if (!id || (routingScope && !routingScope.includes(id))) return [];
-    return checkConnection(connection, id) ? [] : [id];
+    return checkConnection(connection, id, target) ? [] : [id];
   });
   if (!eligibleIds.length)
     return errorResponse(503, "No available Codex OAuth connection for WebRTC");
@@ -455,18 +481,19 @@ async function selectCallCredentials(
     PROVIDER,
     null,
     eligibleIds,
-    CODEX_LIVE_MODEL,
+    target.model,
     { preferredConnectionIds: info.preferredConnections, requireCodexLiveOAuth: true }
   );
   const unusable = unusableCredentialsResponse(PROVIDER, credentials);
   if (unusable) return unusable;
-  return validateSelectedCredentials(credentials, allowedConnections, pin);
+  return validateSelectedCredentials(credentials, allowedConnections, pin, target);
 }
 
 async function validateSelectedCredentials(
   credentials: Awaited<ReturnType<typeof getProviderCredentialsWithQuotaPreflight>>,
   allowedConnections: string[] | null,
-  pin: string | null
+  pin: string | null,
+  target: CodexLiveTarget
 ) {
   if (
     !credentials ||
@@ -485,7 +512,7 @@ async function validateSelectedCredentials(
   }
 
   const current = await getProviderConnectionById(connectionId);
-  const blockedConnection = checkConnection(current, connectionId);
+  const blockedConnection = checkConnection(current, connectionId, target);
   if (blockedConnection) return blockedConnection;
   if (
     !("accessToken" in credentials) ||
@@ -541,11 +568,11 @@ export async function authorizeCodexLiveCall(
 ): Promise<CodexLiveCallAuthorization> {
   const parsed = parseCallRequest(request);
   if (parsed instanceof Response) return { ok: false, response: parsed };
-  const { key, url, pin } = parsed;
+  const { key, url, pin, target } = parsed;
 
   let releaseOnFailure: (() => void) | undefined;
   try {
-    const scope = await checkKey(request, key, url);
+    const scope = await checkKey(request, key, url, target);
     if (scope instanceof Response) return { ok: false, response: scope };
     const { info, allowedConnections } = scope;
     if (pin && allowedConnections && !allowedConnections.includes(pin)) {
@@ -554,13 +581,14 @@ export async function authorizeCodexLiveCall(
     const slot = reserveCall(info.id);
     if (slot instanceof Response) return { ok: false, response: slot };
     releaseOnFailure = slot.release;
-    const selected = await selectCallCredentials(info, allowedConnections, pin);
+    const selected = await selectCallCredentials(info, allowedConnections, pin, target);
     if (selected instanceof Response) return { ok: false, response: selected };
     const binding = await refreshCallAccount(selected, info, request.signal);
     if (binding instanceof Response) return { ok: false, response: binding };
     const { account, fence, expiry } = binding;
     const { accountId, proxyConfig, sidebandProxyConfig } = account;
     const controlGrant = createControlGrant({
+      target,
       keyId: info.id,
       accountId,
       fence,
@@ -572,6 +600,7 @@ export async function authorizeCodexLiveCall(
     releaseOnFailure = undefined;
     return {
       ok: true,
+      model: target.model,
       account,
       controlGrant,
       async checkBeforeDispatch() {

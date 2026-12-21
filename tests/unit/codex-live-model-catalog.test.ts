@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 
 import {
   CODEX_LIVE_ENDPOINT,
+  CODEX_LIVE_MODELS,
   CODEX_LIVE_MODEL,
   CODEX_LIVE_MODEL_ID,
   CODEX_LIVE_SIGNALING_ENDPOINT,
@@ -112,10 +113,12 @@ async function liveRows(key?: string, prefix = "alias"): Promise<CatalogRow[]> {
   assert.equal(response.status, 200);
   const body = (await response.json()) as { data: CatalogRow[] };
   assert.equal(
-    readCatalogChatModels(body).some(({ id }) => id.includes(CODEX_LIVE_MODEL)),
+    readCatalogChatModels(body).some(({ id }) =>
+      CODEX_LIVE_MODELS.some((model) => id.includes(model))
+    ),
     false
   );
-  return body.data.filter((model) => model.id.endsWith(CODEX_LIVE_MODEL));
+  return body.data.filter((model) => CODEX_LIVE_MODELS.some((id) => model.id.endsWith(id)));
 }
 
 test("publishes the canonical signaling descriptor only for known or explicitly configured accounts", async (t) => {
@@ -164,6 +167,23 @@ test("publishes the canonical signaling descriptor only for known or explicitly 
   });
   assert.deepEqual(await liveRows(accountKey.key), []);
 
+  const next = "gpt-live-1.2-codex";
+  await replaceSyncedAvailableModelsForConnection("codex", secondary.id, [
+    text,
+    { ...text, id: next, name: "Live 1.2" },
+  ]);
+  assert.deepEqual((await liveRows()).map((row) => row.id).sort(), [
+    CODEX_LIVE_MODEL_ID,
+    "codex/" + next,
+  ]);
+  assert.deepEqual(
+    (await liveRows(accountKey.key)).map((row) => row.id),
+    ["codex/" + next]
+  );
+  await updateApiKeyPermissions(accountKey.id, { blockedModels: ["codex/" + next] });
+  assert.deepEqual(await liveRows(accountKey.key), []);
+  await replaceSyncedAvailableModelsForConnection("codex", secondary.id, [text]);
+
   const allowedKey = await createApiKey("right account", "machine", [], {
     allowedConnections: [primary.id],
   });
@@ -208,4 +228,22 @@ test("publishes the canonical signaling descriptor only for known or explicitly 
     flattenCatalog(grouped.catalog).find((model) => model.id === CODEX_LIVE_MODEL_ID)?.endpoint,
     CODEX_LIVE_SIGNALING_ENDPOINT
   );
+});
+
+test("discovery keeps both Live versions separate and never offers them for text", async () => {
+  const next = "gpt-live-1.2-codex";
+  const payload = { models: [{ slug: CODEX_LIVE_MODEL }, { slug: "cx/" + next }] };
+  const rows = normalizeCodexModelsResponse(payload);
+  assert.deepEqual(
+    rows.map(({ id }) => id),
+    [CODEX_LIVE_MODEL, next]
+  );
+  assert.deepEqual(normalizeCodexGithubCatalogResponse(payload), []);
+  assert.deepEqual(rows[1].supportedEndpoints, [CODEX_LIVE_ENDPOINT]);
+  for (const id of ["cx/" + next, "codex/" + next, "codex/" + next + "-high"]) {
+    assert.equal(targetSupportsEndpoint(id, "chat"), false);
+    assert.ok(
+      (await getRequestedModelEndpointMismatch(id, "chat"))?.includes("?model=codex/" + next)
+    );
+  }
 });

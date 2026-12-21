@@ -16,10 +16,9 @@ import {
 import { buildSyncedCapabilities, mergeSyncedCapabilities } from "./syncedCapabilities";
 import {
   CODEX_LIVE_ENDPOINT,
-  CODEX_LIVE_MODEL,
-  CODEX_LIVE_MODEL_ID,
+  type CodexLiveTarget,
   CODEX_LIVE_SIGNALING_ENDPOINT,
-  isCodexLiveModel,
+  resolveCodexLiveModel,
 } from "@omniroute/open-sse/config/codexLiveRegistry";
 import { hasCodexLiveOAuthIdentity } from "@omniroute/open-sse/services/codexAccountHeaders";
 import { getAllEmbeddingModels } from "@omniroute/open-sse/config/embeddingRegistry";
@@ -485,7 +484,7 @@ type CatalogBase = CatalogBuildContext & {
   autoRowCount: number;
   modelsWithoutShadowing: Array<Record<string, unknown>> | undefined;
   qoderImageEligibility: Array<{ id: string; modelIds: string[] }>;
-  codexLiveConnectionIds: Set<string>;
+  codexLiveConnectionIds: Map<string, Set<string>>;
 };
 
 async function loadCatalogConnections(
@@ -540,16 +539,18 @@ function getQoderImageEligibility(
   }));
 }
 
-async function getCodexLiveConnectionIds(
+function getCodexLiveConnectionIds(
   connections: Awaited<ReturnType<typeof loadCatalogConnections>>["connections"],
-  explicitlyConfigured: boolean
-): Promise<Set<string>> {
+  explicitlyConfigured: boolean,
+  target: CodexLiveTarget,
+  byConnection: Awaited<ReturnType<typeof getSyncedAvailableModelsByConnection>>
+): Set<string> {
   const codexOAuthConnections = connections.filter(({ codexLiveEligible }) => codexLiveEligible);
-  const byConnection = await getSyncedAvailableModelsByConnection("codex");
   if (byConnection[SYNCED_AVAILABLE_MODELS_MALFORMED]) return new Set();
   const advertising = codexOAuthConnections.filter(({ id }) =>
     byConnection[id]?.some(
-      (model) => model.supportedInApi !== false && isCodexLiveModel("codex", model.id)
+      (model) =>
+        model.supportedInApi !== false && resolveCodexLiveModel("codex", model.id)?.id === target.id
     )
   );
   // A positive account catalog narrows admission; a manual model can be
@@ -558,7 +559,11 @@ async function getCodexLiveConnectionIds(
     !advertising.length && explicitlyConfigured ? codexOAuthConnections : advertising;
   return new Set(
     candidates
-      .filter((connection) => hasEligibleConnectionForModel([connection], CODEX_LIVE_MODEL_ID))
+      .filter(
+        (connection) =>
+          hasEligibleConnectionForModel([connection], target.id) &&
+          hasEligibleConnectionForModel([connection], target.alias)
+      )
       .map(({ id }) => id)
   );
 }
@@ -1662,8 +1667,8 @@ async function prepareCatalogBuild(
         )
           continue;
 
-        const codexLive = isCodexLiveModel(canonicalProviderId, sm.id);
-        const aliasId = codexLive ? CODEX_LIVE_MODEL_ID : `${alias}/${bareModelId}`;
+        const codexLive = resolveCodexLiveModel(canonicalProviderId, sm.id);
+        const aliasId = codexLive?.id ?? `${alias}/${bareModelId}`;
         const endpoints = nodeModelEndpoints(sm.supportedEndpoints, nodeApiTypes[providerId]);
         const apiFormat = typeof sm.apiFormat === "string" ? sm.apiFormat : "chat-completions";
         const classification = classifyModelSupportedEndpoints(endpoints);
@@ -1732,7 +1737,7 @@ async function prepareCatalogBuild(
             created: timestamp,
             owned_by: syncedOwnedBy,
             permission: [],
-            root: codexLive ? CODEX_LIVE_MODEL : sm.id,
+            root: codexLive?.model ?? sm.id,
             parent: null,
             ...syncedFields,
             ...syncedNameField,
@@ -2196,7 +2201,7 @@ async function prepareCatalogBuild(
           providerId,
           canonicalProviderId,
         });
-        const codexLive = isCodexLiveModel(canonicalProviderId, bareModelId);
+        const codexLive = resolveCodexLiveModel(canonicalProviderId, bareModelId);
         if ((curatedProvider || codexLive) && isDiscoveryImportedCustomSource(model.source))
           continue;
         if (!isUnifiedChatSourceModelSelectable(canonicalProviderId, { ...model, id: bareModelId }))
@@ -2271,7 +2276,7 @@ async function prepareCatalogBuild(
         // A custom row is the operator-owned overlay for the same provider/model.
         // Preserve catalog identity and discovered metadata, but let every field
         // explicitly stored on the custom row determine the effective metadata.
-        const aliasId = codexLive ? CODEX_LIVE_MODEL_ID : `${alias}/${bareModelId}`;
+        const aliasId = codexLive?.id ?? `${alias}/${bareModelId}`;
         const canonicalRowId = `${canonicalProviderId}/${bareModelId}`;
         const aliasIndex = models.findIndex((m) => m.id === aliasId);
         // Preserve the existing canonical-only fallback when the alias row is suppressed.
@@ -2361,7 +2366,7 @@ async function prepareCatalogBuild(
             created: timestamp,
             owned_by: resolvePublicOwnerId(providerId, canonicalProviderId),
             permission: [],
-            root: codexLive ? CODEX_LIVE_MODEL : bareModelId,
+            root: codexLive?.model ?? bareModelId,
             parent: null,
             custom: true,
             ...(typeof model.name === "string" ? { name: model.name } : {}),
@@ -2603,17 +2608,28 @@ async function prepareCatalogBuild(
     }
   }
 
-  const codexLiveIndex = models.findIndex(
-    (model) => model.id === CODEX_LIVE_MODEL_ID && model.owned_by === "codex"
-  );
-  const codexLiveConnectionIds =
-    codexLiveIndex === -1
-      ? new Set<string>()
-      : await getCodexLiveConnectionIds(
-          getConnectionsForProvider("codex", "cx"),
-          models[codexLiveIndex].custom === true
-        ).catch(() => new Set<string>());
-  if (codexLiveIndex !== -1 && codexLiveConnectionIds.size === 0) models.splice(codexLiveIndex, 1);
+  // Account catalogs are version-specific. Load one snapshot for all Live rows.
+  const codexLiveConnectionIds = new Map<string, Set<string>>();
+  let liveSnapshot:
+    Awaited<ReturnType<typeof getSyncedAvailableModelsByConnection>> | null | undefined;
+  for (let index = models.length - 1; index >= 0; index--) {
+    const row = models[index];
+    if (row.owned_by !== "codex" || typeof row.id !== "string") continue;
+    const target = resolveCodexLiveModel("codex", row.id);
+    if (!target || row.id !== target.id) continue;
+    if (liveSnapshot === undefined)
+      liveSnapshot = await getSyncedAvailableModelsByConnection("codex").catch(() => null);
+    const ids =
+      liveSnapshot &&
+      getCodexLiveConnectionIds(
+        getConnectionsForProvider("codex", "cx"),
+        row.custom === true,
+        target,
+        liveSnapshot
+      );
+    if (ids?.size) codexLiveConnectionIds.set(target.id, ids);
+    else models.splice(index, 1);
+  }
 
   // Legacy saved combos may use an auto/* id. Preserve them for listings
   // that suppress built-in auto rows, in their original saved order.
@@ -2823,12 +2839,15 @@ async function applyCatalogKeyScope(
     createCatalogBuildYielder()
   );
   const allowedIds = keyMeta.allowedConnections;
-  const allowsCodexLive =
-    (!keyMeta.allowedEndpoints?.length || keyMeta.allowedEndpoints.includes("realtime")) &&
-    (!allowedIds?.length || allowedIds.some((id) => base.codexLiveConnectionIds.has(id)));
-  const scopedModels = allowsCodexLive
-    ? finalModels
-    : finalModels.filter((model) => model.id !== CODEX_LIVE_MODEL_ID || model.owned_by !== "codex");
+  const scopedModels = finalModels.filter((model) => {
+    if (model.owned_by !== "codex" || typeof model.id !== "string") return true;
+    const ids = base.codexLiveConnectionIds.get(model.id);
+    if (!ids) return true;
+    return (
+      (!keyMeta.allowedEndpoints?.length || keyMeta.allowedEndpoints.includes("realtime")) &&
+      (!allowedIds?.length || allowedIds.some((id) => ids.has(id)))
+    );
+  });
   if (!allowedIds?.length) return scopedModels;
 
   const eligibleQoderImageIds = new Set(

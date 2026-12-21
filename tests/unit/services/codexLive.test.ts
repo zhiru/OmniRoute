@@ -278,3 +278,16 @@ test("an invalid selected proxy never falls back to direct egress", async () => 
   assert.equal(result.status, 502);
   assert.equal(dispatched, false);
 });
+
+test("the native session forwards the selected 1.2 model without changing the 1.1 default", async () => {
+  for (const model of ["gpt-live-1.2-codex", CODEX_LIVE_MODEL] as const) {
+    const result = await createCodexLiveCall(
+      { sdp: OFFER, account: ACCOUNT, model },
+      async (_, init) => {
+        assert.equal(JSON.parse(String(init.body)).session.model, model);
+        return new Response(ANSWER, { status: 201, headers: { location: LOCATION } });
+      }
+    );
+    assert.equal(result.ok, true);
+  }
+});

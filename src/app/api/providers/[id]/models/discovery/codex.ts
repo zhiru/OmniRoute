@@ -7,7 +7,7 @@ import {
 } from "@omniroute/open-sse/config/codexClient.ts";
 import {
   CODEX_LIVE_ENDPOINT,
-  CODEX_LIVE_MODEL,
+  resolveCodexLiveModel,
   isCodexLiveModel,
 } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import { applyCodexAccountHeaders } from "@omniroute/open-sse/services/codexAccountHeaders.ts";
@@ -180,9 +180,9 @@ function buildCodexDiscoveryModel(
 ): CodexDiscoveryModel | null {
   const upstreamId = getCodexModelId(record);
   if (!upstreamId) return null;
-  const codexLive = isCodexLiveModel("codex", upstreamId);
+  const codexLive = resolveCodexLiveModel("codex", upstreamId);
   if (codexLive && source !== "live") return null;
-  const id = codexLive ? CODEX_LIVE_MODEL : upstreamId;
+  const id = codexLive?.model ?? upstreamId;
 
   const metadata = getCodexModelMetadata(record);
   if (metadata.supportedInApi === false) return null;

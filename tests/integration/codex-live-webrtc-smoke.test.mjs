@@ -58,7 +58,7 @@ test(
     const server = createServer(async (req, res) => {
       try {
         assert.equal(req.method, "POST");
-        assert.equal(req.url, "/v1/realtime/calls?model=codex%2Fgpt-live-1.1-codex");
+        assert.equal(req.url, "/v1/realtime/calls?model=cx%2Fgpt-live-1.2-codex");
         assert.equal(req.headers.authorization, "Bearer fixture-key");
         assert.equal(req.headers["content-type"], "application/sdp");
         req.setEncoding("utf8");
@@ -142,7 +142,15 @@ test(
     const { port } = server.address();
     const result = await execFileAsync(
       process.execPath,
-      [script, "--base-url", "http://127.0.0.1:" + port, "--speech", speech],
+      [
+        script,
+        "--base-url",
+        "http://127.0.0.1:" + port,
+        "--speech",
+        speech,
+        "--model",
+        "cx/gpt-live-1.2-codex",
+      ],
       {
         env: { ...process.env, OMNIROUTE_API_KEY: "fixture-key" },
         timeout: 60_000,

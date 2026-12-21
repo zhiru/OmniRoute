@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { fetch as undiciFetch, type Dispatcher } from "undici";
-import { CODEX_LIVE_MODEL, type CodexLiveVoice } from "../../config/codexLiveRegistry.ts";
+import {
+  CODEX_LIVE_MODEL,
+  type CodexLiveModel,
+  type CodexLiveVoice,
+} from "../../config/codexLiveRegistry.ts";
 import { createProxyDispatcher, getDefaultDispatcher } from "../../utils/proxyDispatcher.ts";
 import { codexLiveAudioSdpSchema, readCodexLiveBody } from "./codexLiveSdp.ts";
 
@@ -22,6 +26,7 @@ export interface CodexLiveAccount {
 }
 
 interface CodexLiveCallOptions {
+  model?: CodexLiveModel;
   sdp: string;
   account: CodexLiveAccount;
   instructions?: string;
@@ -103,6 +108,7 @@ export async function createCodexLiveCall(
   {
     sdp,
     account,
+    model = CODEX_LIVE_MODEL,
     instructions = CONVERSATION_INSTRUCTIONS,
     voice,
     initialItems,
@@ -136,7 +142,7 @@ export async function createCodexLiveCall(
       body: JSON.stringify({
         sdp,
         session: {
-          model: CODEX_LIVE_MODEL,
+          model,
           instructions,
           delegation: { type: "client" },
           ...(voice === undefined ? {} : { audio: { output: { voice } } }),

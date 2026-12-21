@@ -26,6 +26,7 @@ const usage = [
   "  --speech <synthetic-speech.wav> [--base-url " + defaultBaseUrl + "]",
   "  [--reply-wav <new-output.wav> [--transcribe-with <local-executable>]]",
   "",
+  "Optional --model <codex/gpt-live-1.2-codex> (default codex/gpt-live-1.1-codex).",
   "Use an OmniRoute client API key that permits the Codex Live model and agent control.",
   'Supply synthetic English speech such as "Ask my agent for the verification code".',
   "Chromium exchanges audio. The Node backend handles a single read-only delegation.",
@@ -244,6 +245,7 @@ async function main() {
       options: {
         help: { type: "boolean", short: "h" },
         "base-url": { type: "string", default: defaultBaseUrl },
+        model: { type: "string" },
         speech: { type: "string" },
         "reply-wav": { type: "string" },
         "transcribe-with": { type: "string" },
@@ -265,7 +267,7 @@ async function main() {
     );
   }
 
-  const url = callEndpoint(values["base-url"]);
+  const url = callEndpoint(values["base-url"], values.model);
   const speech = await readSpeech(values.speech);
   const code = String(randomInt(100_000, 1_000_000));
   let controller;

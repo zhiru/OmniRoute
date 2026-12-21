@@ -12,10 +12,9 @@
  */
 import {
   CODEX_LIVE_ENDPOINT,
-  CODEX_LIVE_MODEL_ID,
   CODEX_LIVE_SIGNALING_ENDPOINT,
 } from "@omniroute/open-sse/config/codexLiveRegistry";
-import { resolvesToCodexLiveModel } from "@omniroute/open-sse/services/modelEndpointPolicy";
+import { resolveCodexLiveTarget } from "@omniroute/open-sse/services/modelEndpointPolicy";
 import { getActiveSyncedCatalog } from "@/lib/db/models/activeSyncedCatalog";
 import { getComboByName } from "@/lib/db/combos";
 import {
@@ -102,9 +101,10 @@ export function getModelEndpointMismatchMessage(
 }
 
 export function getCodexLiveEndpointMismatch(provider: string, model: string): string | null {
-  if (!resolvesToCodexLiveModel(provider, model)) return null;
+  const target = resolveCodexLiveTarget(provider, model);
+  if (!target) return null;
   const { method, path } = CODEX_LIVE_SIGNALING_ENDPOINT;
-  return `Model '${CODEX_LIVE_MODEL_ID}' uses ${method} ${path}?model=${CODEX_LIVE_MODEL_ID} for WebRTC.`;
+  return `Model '${target.id}' uses ${method} ${path}?model=${target.id} for WebRTC.`;
 }
 
 export async function getRequestedModelEndpointMismatch(

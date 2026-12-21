@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { NextRequest } from "next/server";
 import {
-  CODEX_LIVE_MODEL_ID,
   CODEX_LIVE_SIGNALING_ENDPOINT,
   CODEX_LIVE_VOICES,
 } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
@@ -226,7 +225,7 @@ function registerController(
   const bearer = request.headers.get("authorization")?.match(/^Bearer ([^,\s]+)$/i)?.[1];
   if (!bearer) return signalingError(401, "invalid_api_key", "A Bearer API key is required");
   return (
-    register(bearer, CODEX_LIVE_MODEL_ID, authorization.controlGrant) ??
+    register(bearer, `codex/${authorization.model}`, authorization.controlGrant) ??
     signalingError(429, "agent_call_capacity", "Agent call capacity is unavailable")
   );
 }
@@ -295,6 +294,7 @@ async function exchangeOffer(
     const result = await dependencies.createCall({
       sdp: offer.sdp,
       account: authorization.account,
+      model: authorization.model,
       instructions,
       voice,
       initialItems,

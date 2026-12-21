@@ -1,0 +1,1 @@
+- **feat(codex):** Support GPT Live 1.2 alongside 1.1 for WebRTC voice and agent calls. Both versions accept the `cx/` and `codex/` prefixes and retain per-account catalog restrictions ([#21](https://github.com/zhiru/OmniRoute/pull/21)) — thanks @zhiru
