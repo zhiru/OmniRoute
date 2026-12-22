@@ -4,12 +4,13 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 export const defaultBaseUrl = "http://127.0.0.1:20128";
-const model = "codex/gpt-live-1.1-codex";
+const defaultModel = "codex/gpt-live-1.1-codex";
 const maxAudioBytes = 4 * 1024 * 1024;
 const usage = [
   "OMNIROUTE_API_KEY=<key> node scripts/test/codex-live-webrtc-smoke.mjs \\",
   "  --speech <synthetic-speech.wav> [--base-url " + defaultBaseUrl + "]",
   "",
+  "Optional --model <codex/gpt-live-1.2-codex> (default codex/gpt-live-1.1-codex).",
   "Use an OmniRoute client API key that permits the Codex Live model.",
   "Supply 0.5 to 15 seconds of synthetic speech asking for a short spoken reply.",
   "Install Playwright Chromium with npx playwright install chromium if needed.",
@@ -18,7 +19,7 @@ const usage = [
 
 export class SmokeError extends Error {}
 
-export function callEndpoint(value) {
+export function callEndpoint(value, model = defaultModel) {
   let url;
   try {
     url = new URL(value);
@@ -303,6 +304,7 @@ async function main() {
       options: {
         help: { type: "boolean", short: "h" },
         "base-url": { type: "string", default: defaultBaseUrl },
+        model: { type: "string" },
         speech: { type: "string" },
       },
     }));
@@ -317,7 +319,7 @@ async function main() {
   if (!key || !values.speech) {
     throw new SmokeError("Set OMNIROUTE_API_KEY and supply --speech. Run with --help for usage.");
   }
-  const url = callEndpoint(values["base-url"]);
+  const url = callEndpoint(values["base-url"], values.model);
   const speech = await readSpeech(values.speech);
   const { stats } = await runSmoke(url, key, speech);
   console.log(JSON.stringify(stats));

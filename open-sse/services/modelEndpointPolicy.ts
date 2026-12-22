@@ -7,7 +7,7 @@
  * provider knowledge here so discovery, import, and catalog projection agree.
  */
 
-import { isCodexLiveModel } from "../config/codexLiveRegistry.ts";
+import { isCodexLiveModel, resolveCodexLiveModel } from "../config/codexLiveRegistry.ts";
 import { splitCodexReasoningSuffix } from "../executors/codex/reasoningSuffix.ts";
 import { isDecisionsOnlyProvider } from "../config/decisionsProviders.ts";
 import { MARTLLM_IMAGE_PROVIDER } from "../config/providers/registry/martllm/imageModels.ts";
@@ -118,11 +118,13 @@ function isMartllmImageModel(provider: string | undefined, modelId: string): boo
 }
 
 /** The text executor would rewrite a Codex reasoning suffix to this signaling-only model. */
+export function resolveCodexLiveTarget(provider: string, modelId: string) {
+  if (provider !== "codex" && provider !== "cx") return undefined;
+  return resolveCodexLiveModel(provider, splitCodexReasoningSuffix(modelId).baseModel);
+}
+
 export function resolvesToCodexLiveModel(provider: string, modelId: string): boolean {
-  return (
-    (provider === "codex" || provider === "cx") &&
-    isCodexLiveModel(provider, splitCodexReasoningSuffix(modelId).baseModel)
-  );
+  return !!resolveCodexLiveTarget(provider, modelId);
 }
 
 function resolveOpenAiEndpointDecision(

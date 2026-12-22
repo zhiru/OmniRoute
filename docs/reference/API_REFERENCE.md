@@ -1193,7 +1193,12 @@ completion.
 ## Codex Live over WebRTC
 
 To start a voice conversation with a connected Codex subscription, use
-`POST /v1/realtime/calls?model=codex/gpt-live-1.1-codex`. The client authenticates to
+`POST /v1/realtime/calls?model=cx/gpt-live-1.2-codex`. For Live 1.1, use
+`cx/gpt-live-1.1-codex`. Both versions also accept the `codex/` prefix.
+The catalog lists each eligible version once under its canonical `codex/` ID.
+Live models require WebRTC signaling and are excluded from text chat.
+
+The client authenticates to
 OmniRoute with a Bearer key. OmniRoute selects an eligible Codex OAuth account and uses
 its ChatGPT login for call setup. The account must have access to Codex Live.
 
@@ -1208,7 +1213,7 @@ its ChatGPT login for call setup. The account must have access to Codex Live.
      -H "Authorization: Bearer ${OMNIROUTE_API_KEY}" \
      -H 'Content-Type: application/sdp' \
      --data-binary @offer.sdp \
-     'http://127.0.0.1:20128/v1/realtime/calls?model=codex/gpt-live-1.1-codex' \
+     'http://127.0.0.1:20128/v1/realtime/calls?model=cx/gpt-live-1.2-codex' \
      -o answer.sdp
    ```
 
@@ -1229,9 +1234,10 @@ backend process and run the included Playwright Chromium smoke test:
 
 ```bash
 node scripts/test/codex-live-webrtc-smoke.mjs \
-  --base-url http://127.0.0.1:20128 --speech short-spoken-phrase.wav
+  --base-url http://127.0.0.1:20128 --model cx/gpt-live-1.2-codex --speech short-spoken-phrase.wav
 ```
 
+Both smoke scripts default to Live 1.1 when `--model` is omitted.
 This checks for outgoing audio packets and a decoded incoming signal after the
 spoken clip. The result measures audio transport, not transcription accuracy.
 

@@ -1687,7 +1687,11 @@ paths:
           required: true
           schema:
             type: string
-            enum: [codex/gpt-live-1.1-codex]
+            enum:
+              - codex/gpt-live-1.1-codex
+              - codex/gpt-live-1.2-codex
+              - cx/gpt-live-1.1-codex
+              - cx/gpt-live-1.2-codex
       requestBody:
         required: true
         content:

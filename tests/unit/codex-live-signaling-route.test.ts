@@ -56,8 +56,12 @@ function agentForm(
   return form;
 }
 
-function agentOfferRequest(body: BodyInit = agentForm(), options: RequestInit = {}) {
-  return new Request(`https://omniroute.example/v1/realtime/calls${MODEL_QUERY}`, {
+function agentOfferRequest(
+  body: BodyInit = agentForm(),
+  options: RequestInit = {},
+  query = MODEL_QUERY
+) {
+  return new Request(`https://omniroute.example/v1/realtime/calls${query}`, {
     ...options,
     method: "POST",
     headers: { Authorization: `Bearer ${BEARER}`, ...options.headers },
@@ -66,7 +70,10 @@ function agentOfferRequest(body: BodyInit = agentForm(), options: RequestInit = 
   } as RequestInit);
 }
 
-function signalingHarness(overrides: Partial<Dependencies> = {}) {
+function signalingHarness(
+  overrides: Partial<Dependencies> = {},
+  version: "gpt-live-1.1-codex" | "gpt-live-1.2-codex" = "gpt-live-1.1-codex"
+) {
   const events: string[] = [];
   const hub = createCodexAgentHub();
   let agentHandle: string | undefined;
@@ -78,6 +85,7 @@ function signalingHarness(overrides: Partial<Dependencies> = {}) {
       return {
         ok: true,
         account: ACCOUNT,
+        model: version,
         controlGrant: GRANT,
         async checkBeforeDispatch() {
           assert.equal(request.bodyUsed, true);
@@ -90,14 +98,15 @@ function signalingHarness(overrides: Partial<Dependencies> = {}) {
     },
     registerAgentCall(bearer, model, grant) {
       assert.equal(bearer, BEARER);
-      assert.equal(model, "codex/gpt-live-1.1-codex");
+      assert.equal(model, "codex/" + version);
       assert.equal(grant, GRANT);
       events.push("register-agent");
       const call = hub.create(bearer, model, grant);
       agentHandle = call?.handle;
       return call;
     },
-    async createCall({ sdp, account, signal }) {
+    async createCall({ sdp, account, signal, model }) {
+      assert.equal(model, version);
       assert.equal(sdp, OFFER);
       assert.equal(account, ACCOUNT);
       assert.equal(signal.aborted, false);
@@ -171,6 +180,20 @@ test("Codex Live hands off the private sideband and returns only the SDP answer"
       "release-signaling",
       "release",
     ]);
+  }
+});
+
+test("a cx 1.2 agent call registers its canonical version and signals that same version", async () => {
+  const harness = signalingHarness({}, "gpt-live-1.2-codex");
+  try {
+    const response = await harness.post(
+      agentOfferRequest(agentForm(), {}, "?model=cx/gpt-live-1.2-codex")
+    );
+    assert.equal(response.status, 200);
+    assert.ok(harness.agentHandle());
+    assert.ok(harness.events.includes("create"));
+  } finally {
+    harness.hub.closeAll();
   }
 });
 
@@ -329,6 +352,7 @@ test("a terminal provider event during the final authorization check cannot retu
       return {
         ok: true,
         account: ACCOUNT,
+        model: "gpt-live-1.1-codex",
         controlGrant: GRANT,
         async checkBeforeDispatch() {
           await Promise.resolve();
@@ -405,6 +429,7 @@ test("revocation before the SDP handoff closes an attached agent call and hides 
       return {
         ok: true,
         account: ACCOUNT,
+        model: "gpt-live-1.1-codex",
         controlGrant: GRANT,
         async checkBeforeDispatch() {
           return allowed ? null : Response.json({ error: "revoked" }, { status: 403 });
@@ -553,6 +578,7 @@ test("dispatch admission can deny a validated offer before Codex receives it", a
       return {
         ok: true,
         account: ACCOUNT,
+        model: "gpt-live-1.1-codex",
         controlGrant: GRANT,
         async checkBeforeDispatch() {
           assert.equal(request.bodyUsed, true);
@@ -585,6 +611,7 @@ test("revocation while awaiting Codex closes the call without giving the peer an
       return {
         ok: true,
         account: ACCOUNT,
+        model: "gpt-live-1.1-codex",
         controlGrant: GRANT,
         async checkBeforeDispatch() {
           return allowed ? null : Response.json({ error: "revoked" }, { status: 403 });

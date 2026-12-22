@@ -9,7 +9,7 @@
  */
 
 import {
-  CODEX_LIVE_MODEL_ID,
+  isCanonicalCodexLiveId,
   CODEX_LIVE_SIGNALING_ENDPOINT,
 } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import type { CompressionEngineId } from "@omniroute/open-sse/services/compression/types.ts";
@@ -1398,7 +1398,7 @@ function isCodexWebRtcAdmission(
   return (
     options?.codexWebRtcAdmission === true &&
     request.method === CODEX_LIVE_SIGNALING_ENDPOINT.method &&
-    modelStr === CODEX_LIVE_MODEL_ID &&
+    isCanonicalCodexLiveId(modelStr) &&
     resolveCanonicalEndpointPath(new URL(request.url).pathname) ===
       CODEX_LIVE_SIGNALING_ENDPOINT.path
   );

@@ -404,3 +404,55 @@ test("resolves proxy exemptions against the signaling and sideband hosts indepen
     }
   }
 });
+
+test("Live 1.2 and cx share canonical key, connection and control checks without granting 1.1", async () => {
+  const account = await connection();
+  const key = await scopedKey(account.id);
+  const model = "gpt-live-1.2-codex";
+  const id = "codex/" + model;
+  const alias = "cx/" + model;
+  await updateApiKeyPermissions(key.id, { allowedModels: [id], allowedEndpoints: ["realtime"] });
+  for (const malformed of [
+    model,
+    "codex/gpt-live-1.3-codex",
+    alias + "-high",
+    id + "&model=" + alias,
+    "openai/" + model,
+  ]) {
+    await rejected(await authorizeCodexLiveCall(request(key.key, {}, malformed)), 400);
+  }
+  await rejected(await authorizeCodexLiveCall(request(key.key)), 403);
+  for (const requested of [id, alias]) {
+    const call = await admitted(await authorizeCodexLiveCall(request(key.key, {}, requested)));
+    try {
+      assert.equal(call.model, model);
+      assert.equal(await call.checkBeforeDispatch(), null);
+      call.releaseSignaling();
+      await updateApiKeyPermissions(key.id, { allowedModels: [CODEX_LIVE_MODEL_ID] });
+      assert.equal(
+        (await authorizeCodexLiveControl(controllerKey(key.key), call.controlGrant))?.status,
+        403
+      );
+    } finally {
+      call.release();
+    }
+    await rejected(await authorizeCodexLiveCall(request(key.key, {}, requested)), 403);
+    await updateApiKeyPermissions(key.id, { allowedModels: [id] });
+  }
+  await updateApiKeyPermissions(key.id, { allowedModels: [alias] });
+  const byAlias = await admitted(await authorizeCodexLiveCall(request(key.key, {}, alias)));
+  byAlias.release();
+  await updateApiKeyPermissions(key.id, { allowedModels: [id], blockedModels: [alias] });
+  await rejected(await authorizeCodexLiveCall(request(key.key, {}, id)), 403);
+  await updateApiKeyPermissions(key.id, { blockedModels: [] });
+  await updateProviderConnection(account.id, {
+    providerSpecificData: { workspaceId: account.workspaceId, excludedModels: [id] },
+  });
+  await rejected(await authorizeCodexLiveCall(request(key.key, {}, alias)), 503);
+  await updateApiKeyPermissions(key.id, { allowedModels: [CODEX_LIVE_MODEL_ID] });
+  const previous = await admitted(
+    await authorizeCodexLiveCall(request(key.key, {}, "cx/gpt-live-1.1-codex"))
+  );
+  assert.equal(previous.model, "gpt-live-1.1-codex");
+  previous.release();
+});
