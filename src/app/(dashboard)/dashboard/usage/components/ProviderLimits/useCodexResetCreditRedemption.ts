@@ -232,7 +232,7 @@ async function settleResetCreditResponse(
   picker: ResetCreditPickerState,
   response: Response,
   selectionToken: string,
-  notify: Pick<NotificationStore, "error" | "success">,
+  notify: Pick<NotificationStore, "error" | "success" | "info">,
   acceptSnapshot: AcceptAppServerResetSnapshot | undefined
 ) {
   const data = await response.json().catch(() => ({}));
@@ -253,7 +253,16 @@ async function settleResetCreditResponse(
   if (applySnapshot) applyConfirmedResetCredit(state, picker, data, refreshPending);
   state.setResetCreditPicker(null);
   resetIdempotencyKey(state.idempotencyKeysRef, picker.connectionId, selectionToken);
-  notify.success(state.tr("resetCreditRedeemed", "Reset redeemed"));
+  if (data.outcome === "alreadyRedeemed") {
+    notify.info(
+      state.tr(
+        "resetCreditAlreadyRedeemed",
+        "This credit was already redeemed. No new reset was applied."
+      )
+    );
+  } else {
+    notify.success(state.tr("resetCreditRedeemed", "Reset redeemed"));
+  }
 }
 
 function useRedeemCodexResetCredit(state: ResetCreditRequestState) {

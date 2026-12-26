@@ -87,7 +87,7 @@ function rowProps(overrides: Partial<ConnectionRowProps> = {}): ConnectionRowPro
   };
 }
 
-function refreshButtons(el: HTMLElement) {
+function refreshButtons(el: ParentNode) {
   return Array.from(el.querySelectorAll<HTMLButtonElement>("button")).filter((button) => {
     const name = button.getAttribute("aria-label") ?? button.textContent;
     return name?.includes("Refresh current quota") || name?.includes("Checking quota…");
@@ -169,20 +169,74 @@ function listProps(tagged: boolean): Parameters<typeof ConnectionsListPanel>[0] 
   };
 }
 
+const ACCOUNT_ACTIONS_SELECTOR = "button[aria-label='Actions'][aria-haspopup='dialog']";
+
+async function openAccountActions(el: HTMLElement) {
+  const trigger = el.querySelector<HTMLButtonElement>(ACCOUNT_ACTIONS_SELECTOR);
+  expect(trigger).not.toBeNull();
+  await act(async () => trigger!.click());
+  return document.querySelector<HTMLElement>("[role='dialog']")!;
+}
+
 describe("#16161 quota row action", () => {
-  it.each([true, false])(
-    "A10 provides exactly one Codex action when quotaVisible=%s",
-    async (quotaVisible) => {
+  it.each(["list", "cards", "table"] as const)(
+    "keeps one diagnostic refresh action with details expanded in %s",
+    async (codexViewMode) => {
+      const click = vi.fn();
+      const row = (
+        <ConnectionRow
+          {...rowProps({
+            codexViewMode,
+            quotaCache: { ...valid, bankedResetCredits: 2 },
+            onRefreshQuota: click,
+            quotaRefreshState: { status: "partial", missingWindows: ["weekly"] },
+          })}
+        />
+      );
+      const el = await mount(
+        codexViewMode === "table" ? (
+          <table>
+            <tbody>{row}</tbody>
+          </table>
+        ) : (
+          row
+        )
+      );
+      await act(async () => {
+        el.querySelector<HTMLButtonElement>("button[aria-controls]:not([aria-haspopup])")!.click();
+      });
+      const menu = await openAccountActions(el);
+      expect(refreshButtons(document)).toHaveLength(1);
+      expect(el.querySelector("button[aria-label='Refresh usage']")).toBeNull();
+      expect(menu.querySelector("[role='status']")?.textContent).toContain("7d quota unavailable");
+      act(() => refreshButtons(menu)[0].click());
+      expect(click).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "A10 provides exactly one Codex action when isCodex=%s and quotaVisible=%s",
+    async (isCodex, quotaVisible) => {
       const click = vi.fn();
       const el = await mount(
         <ConnectionRow
-          {...rowProps({ connection: { ...account, quotaVisible }, onRefreshQuota: click })}
+          {...rowProps({
+            isCodex,
+            connection: { ...account, quotaVisible },
+            onRefreshQuota: click,
+          })}
         />
       );
-      const buttons = refreshButtons(el);
+      const actions = isCodex ? await openAccountActions(el) : el;
+      const buttons = refreshButtons(actions);
       expect(buttons).toHaveLength(1);
       const details = el.querySelector("button[aria-label='Usage details']");
-      if (quotaVisible) {
+      if (quotaVisible && !isCodex) {
         expect(details?.parentElement?.contains(buttons[0])).toBe(true);
         expect(buttons[0].getAttribute("aria-label")).toBe("Refresh current quota");
       } else {
@@ -201,7 +255,7 @@ describe("#16161 quota row action", () => {
   it("offers the first Codex read next to the empty usage message", async () => {
     const click = vi.fn();
     const el = await mount(
-      <ConnectionRow {...rowProps({ quotaCache: null, onRefreshQuota: click })} />
+      <ConnectionRow {...rowProps({ isCodex: false, quotaCache: null, onRefreshQuota: click })} />
     );
     const buttons = refreshButtons(el);
     expect(buttons).toHaveLength(1);
@@ -213,7 +267,19 @@ describe("#16161 quota row action", () => {
     expect(click).toHaveBeenCalledTimes(1);
   });
 
-  it("refreshes only the selected Codex account from its usage strip", async () => {
+  it("offers the first Codex read in the account menu without cached quota", async () => {
+    const click = vi.fn();
+    const el = await mount(
+      <ConnectionRow {...rowProps({ quotaCache: null, onRefreshQuota: click })} />
+    );
+    const menu = await openAccountActions(el);
+    const buttons = refreshButtons(menu);
+    expect(buttons).toHaveLength(1);
+    act(() => buttons[0].click());
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes only the selected Codex account from its account menu", async () => {
     const click = vi.fn();
     const props = listProps(false);
     props.connections = [
@@ -224,10 +290,21 @@ describe("#16161 quota row action", () => {
     props.quotaRefreshingIds = new Set(["a"]);
     props.handleRefreshQuota = click;
     const el = await mount(<ConnectionsListPanel {...props} />);
-    const buttons = refreshButtons(el);
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0].getAttribute("aria-busy")).toBe("true");
-    act(() => buttons[1].click());
+    const triggers = el.querySelectorAll<HTMLButtonElement>(ACCOUNT_ACTIONS_SELECTOR);
+    expect(triggers).toHaveLength(2);
+    const firstMenu = await openAccountActions(el);
+    const firstButtons = refreshButtons(firstMenu);
+    expect(firstButtons).toHaveLength(1);
+    expect(firstButtons[0].getAttribute("aria-busy")).toBe("true");
+    act(() => firstButtons[0].click());
+    expect(click).not.toHaveBeenCalled();
+    await act(async () => triggers[0].click());
+    await act(async () => triggers[1].click());
+    const secondMenu = document.querySelector<HTMLElement>("[role='dialog']:not([hidden])")!;
+    const secondButtons = refreshButtons(secondMenu);
+    expect(secondButtons).toHaveLength(1);
+    expect(refreshButtons(document)).toHaveLength(2);
+    act(() => secondButtons[0].click());
     expect(click).toHaveBeenCalledExactlyOnceWith("b");
   });
 
@@ -242,12 +319,13 @@ describe("#16161 quota row action", () => {
         })}
       />
     );
-    const buttons = refreshButtons(el);
+    const menu = await openAccountActions(el);
+    const buttons = refreshButtons(menu);
     expect(buttons).toHaveLength(1);
     // A titled Button is aria-disabled while busy (it stays hoverable for its tooltip).
     expect(buttons[0].getAttribute("aria-disabled")).toBe("true");
     expect(buttons[0].getAttribute("aria-busy")).toBe("true");
-    expect(el.querySelector("[role='status']")?.textContent).toContain("Checking quota");
+    expect(document.querySelector("[role='status']")?.textContent).toContain("Checking quota");
     act(() => buttons[0].click());
     expect(click).not.toHaveBeenCalled();
   });
@@ -256,14 +334,15 @@ describe("#16161 quota row action", () => {
     "A10 renders a safe %s result without claiming recovery",
     async (status) => {
       const el = await mount(<ConnectionRow {...rowProps({ quotaRefreshState: { status } })} />);
-      expect(el.querySelector("[role='status']")?.textContent).toContain(
+      await openAccountActions(el);
+      expect(document.querySelector("[role='status']")?.textContent).toContain(
         status === "stale"
           ? "old quota"
           : status === "error"
             ? "check failed"
             : "determined by the server"
       );
-      expect(el.textContent).not.toContain("recovered");
+      expect(document.body.textContent).not.toContain("recovered");
     }
   );
 
@@ -275,7 +354,8 @@ describe("#16161 quota row action", () => {
           {...rowProps({ quotaRefreshState: { status: "partial", missingWindows: [missing] } })}
         />
       );
-      expect(el.querySelector("[role='status']")?.textContent).toContain(
+      await openAccountActions(el);
+      expect(document.querySelector("[role='status']")?.textContent).toContain(
         `${missing === "session" ? "5h" : "7d"} quota unavailable`
       );
     }
@@ -287,7 +367,8 @@ describe("#16161 quota row action", () => {
         {...rowProps({ quotaRefreshState: { status: "fresh", connectionsRefreshFailed: true } })}
       />
     );
-    expect(el.querySelector("[role='status']")?.textContent).toContain(
+    await openAccountActions(el);
+    expect(document.querySelector("[role='status']")?.textContent).toContain(
       "account list could not be refreshed"
     );
   });
@@ -299,9 +380,10 @@ describe("#16161 quota row action", () => {
       const props = listProps(tagged);
       props.handleRefreshQuota = click;
       const el = await mount(<ConnectionsListPanel {...props} />);
-      expect(el.querySelector("[role='status']")?.textContent).toContain("old quota");
-      expect(refreshButtons(el)).toHaveLength(1);
-      act(() => refreshButtons(el)[0].click());
+      await openAccountActions(el);
+      expect(document.querySelector("[role='status']")?.textContent).toContain("old quota");
+      expect(refreshButtons(document)).toHaveLength(1);
+      act(() => refreshButtons(document)[0].click());
       expect(click).toHaveBeenCalledExactlyOnceWith("a");
     }
   );

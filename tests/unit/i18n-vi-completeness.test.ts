@@ -58,20 +58,25 @@ function collectPlaceholderNames(elements: MessageFormatElement[], names: string
         collectPlaceholderNames(option.value, names);
       }
     } else if (isTagElement(element)) {
+      names.push(element.value);
       collectPlaceholderNames(element.children, names);
     }
   }
 }
 
-function placeholderNames(value: string): string[] {
+function placeholderNames(value: string, englishSource = value): string[] {
   let elements: MessageFormatElement[];
   try {
-    elements = parse(value, { captureLocation: false, shouldParseSkeletons: true });
+    elements = parse(englishSource, { captureLocation: false, shouldParseSkeletons: true });
   } catch {
-    // Strings the parser rejects keep the old regex check.
+    // Preserve the legacy comparison for messages whose English source is not valid ICU.
     return [...value.matchAll(/\{\s*([A-Za-z][A-Za-z0-9_]*)\s*(?=[,}])/g)]
       .map((match) => match[1])
       .sort();
+  }
+  // A translation of valid English must parse; do not fall back on translation errors.
+  if (value !== englishSource) {
+    elements = parse(value, { captureLocation: false, shouldParseSkeletons: true });
   }
   const names: string[] = [];
   collectPlaceholderNames(elements, names);
@@ -81,6 +86,37 @@ function placeholderNames(value: string): string[] {
 const englishMessages = flattenMessages(en);
 const vietnameseMessages = flattenMessages(vi);
 const vietnameseByKey = new Map(vietnameseMessages.map((entry) => [entry.key, entry.value]));
+
+test("placeholder names ignore translated select literals and preserve nested repetitions", () => {
+  const english =
+    "{issue, select, served {served} abandoned {abandoned} other {<b><i>{count, plural, one {{name}} other {{name} {name} #}}</i></b>}}";
+  const translated = english.replace("{served}", "{phục vụ}").replace("{abandoned}", "{bị bỏ rơi}");
+  const expected = ["b", "count", "i", "issue", "name", "name", "name"];
+
+  assert.deepEqual(placeholderNames(english), expected);
+  assert.deepEqual(placeholderNames(translated, english), expected);
+  assert.notDeepEqual(
+    placeholderNames(translated.replace("{name} {name}", "{name}"), english),
+    expected
+  );
+  assert.notDeepEqual(
+    placeholderNames(translated.replace("{name} {name}", "{name} {user}"), english),
+    expected
+  );
+  assert.throws(() => placeholderNames(translated.slice(0, -1), english));
+});
+
+test("placeholder names retain the legacy comparison when English does not parse", () => {
+  const english = "{name} {name} {";
+  assert.deepEqual(placeholderNames(english), ["name", "name"]);
+  assert.deepEqual(placeholderNames("{name} {name} {", english), ["name", "name"]);
+  assert.deepEqual(placeholderNames("{name} {name} '{literal}'", english), [
+    "literal",
+    "name",
+    "name",
+  ]);
+  assert.notDeepEqual(placeholderNames("{name} {", english), placeholderNames(english));
+});
 
 // Key parity is a release-mode assertion since 2026-11-13: a feature PR adds keys to en.json only
 // and the release refresh completes vi (tests/_helpers/localeParityMode.ts). The placeholder and
@@ -108,7 +144,7 @@ test("Vietnamese locale preserves every ICU placeholder name", () => {
     // English rewritten by the PR (pr mode only): the release refresh retranslates vi.
     if (placeholderParityDeferred(key)) return [];
     const sourceNames = placeholderNames(value);
-    const targetNames = placeholderNames(translated);
+    const targetNames = placeholderNames(translated, value);
     return JSON.stringify(sourceNames) === JSON.stringify(targetNames)
       ? []
       : [{ key, sourceNames, targetNames }];

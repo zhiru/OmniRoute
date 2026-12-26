@@ -13,7 +13,7 @@
 //   - _tasks (exact AND prefix) — SEPARATE git repo; the tracked symlink blob caused TWO
 //     wipes of the real directory (2026-08-08 and 2026-08-10; Hard Rule #23)
 //   - _references/ _mono_repo/ _ideia/ _cache/ — private root directories (/_*/ rule)
-//   - .claude/worktrees/ — session worktrees never enter the repo
+//   - .worktrees/ .claude/worktrees/ — session worktrees never enter the repo
 //   - docs/superpowers/ — planning artifacts live in _tasks/, not in docs/
 //   - .eslintcache* .fakebin-* dist/ .build/ .artifacts/ logs/ — caches and generated output
 //
@@ -31,6 +31,7 @@ const FORBIDDEN_PREFIXES = [
   // "_" at the root is GENERIC (see the rule in checkTrackedArtifacts): _tasks/, _references/,
   // _mono_repo/, _ideia/, _cache/ and any future _<new>/ are private dirs, some with their
   // own git repo (_tasks). Never track anything inside them (Hard Rule #23).
+  ".worktrees/",
   ".claude/worktrees/",
   "docs/superpowers/",
   ".eslintcache", // matches .eslintcache, .eslintcache-complexity, .eslintcache-probe, …

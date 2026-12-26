@@ -14,8 +14,11 @@ const source = readFileSync(
   "utf8"
 );
 
+// Line 2 is the `metadata` block (the fork splits the card into identity / metadata /
+// endpoints cells so the Codex collection views can lay them out as table columns).
 const line2Start = source.indexOf('<div className="flex min-w-0 flex-wrap items-center');
-const line2Classes = source.match(/\{\/\* Line 2[\s\S]*?<div className="([^"]+)"/)?.[1] ?? "";
+const line2Classes =
+  source.match(/<div className="(flex min-w-0 flex-wrap items-center[^"]*)"/)?.[1] ?? "";
 
 test("model card line 2 wraps instead of overflowing into the next card", () => {
   assert.ok(
@@ -26,8 +29,10 @@ test("model card line 2 wraps instead of overflowing into the next card", () => 
 });
 
 test("the action group stays within the card when Blacklist and Compatibility are both visible", () => {
+  // In the fork the group's default (non-Codex-card) classes are the ternary's else branch,
+  // and its actions sit inside ProviderActionsMenu (a no-op wrapper outside Codex).
   const actionGroup = source.match(
-    /<div className="([^"]+)">\s*\{onToggleHidden && testStatus === "error" && \(/
+    /:\s*"([^"]+)"\s*\}\s*>\s*<ProviderActionsMenu[^>]*>\s*\{onToggleHidden && testStatus === "error" && \(/
   )?.[1];
   assert.ok(actionGroup, "the model action group must be present");
   const utilities = actionGroup.split(/\s+/);
@@ -65,8 +70,9 @@ test("combo badges render on their own line, not inside line 2", () => {
     comboIdx > actionsEnd,
     "combo badges must come after line 2 (the actions row), on their own line"
   );
+  // In the fork the combo line is the first row of the `endpoints` cell.
   assert.match(
     source,
-    /<div className="min-w-0 pl-6">\s*<ModelComboBadge combos=\{combos\} t=\{t\} \/>\s*<\/div>/
+    /const endpoints = \(\s*<div className="[^"]*">\s*\{combos && combos\.length > 0 && <ModelComboBadge combos=\{combos\} t=\{t\} \/>\}/
   );
 });
