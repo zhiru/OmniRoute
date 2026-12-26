@@ -115,7 +115,6 @@ test("GPT-Live attaches with the captured account via the selected proxy and sen
   });
   socket.open();
   socket.receive(delegation([{ type: "input_text", text: "voice-only input" }]));
-  assert.equal(socket.listenerCount("message"), 0);
   assert.deepEqual(socket.frames, []);
   assert.equal(onClose.mock.callCount(), 0);
 
@@ -172,7 +171,7 @@ test("GPT-Live expiry requests hang-up on the still-attached sideband", (t) => {
   t.mock.timers.tick(60 * 60_000);
 
   assert.deepEqual(socket.frames, ['{"type":"session.close"}']);
-  assert.equal(socket.closeRequested, true);
+  assert.equal(socket.closeRequested, false);
   assert.equal(onClose.mock.callCount(), 0);
   socket.remoteClose(1000);
   assert.equal(onClose.mock.callCount(), 1);
@@ -186,7 +185,7 @@ test("GPT-Live close during attachment sends one native hang-up and bounds shutd
   socket.open();
   control.close();
   assert.deepEqual(socket.frames, ['{"type":"session.close"}']);
-  assert.equal(socket.closeRequested, true);
+  assert.equal(socket.closeRequested, false);
 
   t.mock.timers.tick(1000);
   assert.equal(socket.readyState, WebSocket.CLOSED);
@@ -374,7 +373,7 @@ test("GPT-Live provider errors terminate agent control while retaining ambiguous
     [["provider_failed"]]
   );
   assert.deepEqual(socket.frames, ['{"type":"session.close"}']);
-  assert.equal(socket.closeRequested, true);
+  assert.equal(socket.closeRequested, false);
   t.mock.timers.tick(1000);
   assert.equal(socket.readyState, WebSocket.CLOSED);
   assert.equal(onClose.mock.callCount(), 0);
@@ -396,3 +395,20 @@ test("GPT-Live keeps tracking when the controller ends a call during a retry gap
   t.mock.timers.tick(60 * 60_000);
   assert.equal(onClose.mock.callCount(), 1);
 });
+
+for (const setup of [openTestAgent, openTestObserver]) {
+  for (const local of [true, false]) {
+    test(`${setup.name} honors session.closed after ${local ? "local" : "remote"} hangup`, (t) => {
+      const { control, requests, onClose } = setup(t);
+      const [{ socket }] = requests;
+      socket.open();
+      if (local) control.close();
+      socket.receive({ type: "session.closed" });
+      assert.equal(onClose.mock.callCount(), 1);
+      socket.remoteClose(1006);
+      t.mock.timers.tick(1000);
+      assert.equal(requests.length, 1);
+      assert.equal(onClose.mock.callCount(), 1);
+    });
+  }
+}

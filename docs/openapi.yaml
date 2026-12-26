@@ -1693,6 +1693,7 @@ paths:
           required: true
           schema:
             type: string
+            description: The catalog ID identifies the requested model. Call setup does not verify which model revision serves the audio.
             enum:
               - codex/gpt-live-1.1-codex
               - codex/gpt-live-1.2-codex

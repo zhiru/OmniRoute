@@ -1300,6 +1300,7 @@ Live models require WebRTC signaling and are excluded from text chat.
 The client authenticates to
 OmniRoute with a Bearer key. OmniRoute selects an eligible Codex OAuth account and uses
 its ChatGPT login for call setup. The account must have access to Codex Live.
+The catalog ID identifies the requested model. Call setup does not verify which model revision serves the audio.
 
 1. Create a WebRTC peer connection with one bidirectional audio track. Omit the
    WebRTC data channel. Create an SDP offer, set it as the local description and

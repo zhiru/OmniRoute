@@ -85,7 +85,7 @@ function readDelegation(value: unknown): AgentDelegation | undefined {
   if (task.trim().length > 0) return { request_id: id, task };
 }
 
-function handleAgentEvent(data: Buffer, agent: CodexLiveAgentSideband, fail: () => void) {
+function parseProviderEvent(data: Buffer) {
   let value: unknown;
   try {
     value = JSON.parse(data.toString("utf8"));
@@ -93,10 +93,19 @@ function handleAgentEvent(data: Buffer, agent: CodexLiveAgentSideband, fail: () 
     return;
   }
   const event = eventTypeSchema.safeParse(value);
-  if (event.data?.type === "delegation.created") {
+  return { type: event.data?.type, value };
+}
+
+function handleAgentEvent(
+  type: string,
+  value: unknown,
+  agent: CodexLiveAgentSideband,
+  fail: () => void
+) {
+  if (type === "delegation.created") {
     const delegation = readDelegation(value);
     if (delegation) agent.requestDelegation(delegation);
-  } else if (event.data?.type === "error") {
+  } else if (type === "error") {
     fail();
   }
 }
@@ -187,7 +196,7 @@ function sendHangup(active: SidebandSocket) {
   // peer. This requests an upstream close when the sideband is available.
   try {
     active.send('{"type":"session.close"}');
-    active.close(1000);
+    // Keep the transport open for session.closed until the shutdown timer fires.
   } catch {
     active.terminate();
   }
@@ -361,19 +370,18 @@ class CodexLiveControl {
         agent.markProviderReady();
       }
     });
-    if (agent) {
-      active.on("message", (data, isBinary) => {
-        if (
-          this.socket !== active ||
-          !this.providerReady ||
-          this.stopping ||
-          isBinary ||
-          !Buffer.isBuffer(data)
-        )
-          return;
-        handleAgentEvent(data, agent, () => this.stop("provider_failed"));
-      });
-    }
+    active.on("message", (data, isBinary) => {
+      if (this.finished || this.socket !== active || isBinary || !Buffer.isBuffer(data)) return;
+      const event = parseProviderEvent(data);
+      if (!event?.type) return;
+      if (event.type === "session.closed") {
+        this.finish(this.stopping ?? "provider_closed");
+        return;
+      }
+      if (agent && this.providerReady && !this.stopping) {
+        handleAgentEvent(event.type, event.value, agent, () => this.stop("provider_failed"));
+      }
+    });
     active.once("unexpected-response", (_request, response) => {
       status = response.statusCode;
       response.destroy();
@@ -404,7 +412,8 @@ class CodexLiveControl {
     if (code === 1000) {
       this.finish(this.stopping ?? failure ?? "provider_closed");
     } else {
-      if (wasReady && !this.stopping) this.options.agent?.markProviderUnavailable();
+      if (wasReady && !this.finished && !this.stopping)
+        this.options.agent?.markProviderUnavailable();
       this.retryOrHold(status, failure);
     }
   }
