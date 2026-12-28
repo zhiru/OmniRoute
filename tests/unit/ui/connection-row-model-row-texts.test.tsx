@@ -2,7 +2,7 @@
 //
 // The account and custom model rows of a provider page showed names of translation keys
 // ("Token Expired Badge", "Weekly Short") and two texts written in the code.
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ConnectionRow from "@/app/(dashboard)/dashboard/providers/[id]/components/ConnectionRow";
 import CustomModelsSection from "@/app/(dashboard)/dashboard/providers/[id]/components/CustomModelsSection";
@@ -89,6 +89,7 @@ it("says in how many minutes a token expires, and names the refresh action", () 
 
 it("names the weekly quota switch of a Codex account", () => {
   const row = renderRow({ provider: "codex", testStatus: "active" }, { isCodex: true });
+  fireEvent.click(screen.getByRole("button", { name: "[xx] Details" }));
   expect(row.textContent).toContain("[xx] Weekly [xx] O");
   expect(row.textContent).not.toContain("Weekly Short");
 });
