@@ -1,3 +1,8 @@
+import {
+  CODEX_LIVE_DEFAULT_ROWS,
+  CODEX_LIVE_ENDPOINT,
+  resolveCodexLiveModel,
+} from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import { GPT_6_3_ASTRA } from "@omniroute/open-sse/config/gpt62Models.ts";
 /**
  * Pure merge of registry / synced / custom model rows for the provider detail
@@ -153,6 +158,24 @@ function codexVariants(models: ProviderListingModel[]) {
 
 function visibleLiveAstra(model?: ProviderListingModel) {
   return model?.discoverySource === "live" && visibleCodexModel(model);
+}
+
+/** Voice models that account discovery never reports, shown first on the Codex page. */
+export function withDefaultCodexLiveRows(
+  providerId: string,
+  rows: ProviderListingModel[]
+): ProviderListingModel[] {
+  if (providerId !== "codex") return rows;
+  const listed = new Set(rows.map((row) => resolveCodexLiveModel("codex", row.id)?.model));
+  const missing = CODEX_LIVE_DEFAULT_ROWS.filter(({ id }) => !listed.has(id));
+  return [
+    ...missing.map((row) => ({
+      ...row,
+      source: "system",
+      supportedEndpoints: [CODEX_LIVE_ENDPOINT],
+    })),
+    ...rows,
+  ];
 }
 
 export function mergeProviderModelListing(

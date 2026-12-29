@@ -1,0 +1,1 @@
+- **feat(codex):** List GPT Live 1.1 and 1.2 by default in `/v1/models` and on the Codex provider page, because account discovery does not report them. **Test all** skips these voice models. API keys with different allowed endpoints no longer share a cached model list.

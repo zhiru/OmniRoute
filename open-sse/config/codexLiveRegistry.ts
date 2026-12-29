@@ -4,6 +4,11 @@ export const CODEX_LIVE_MODEL_ID = `codex/${CODEX_LIVE_MODEL}`;
 // Keep 1.1 as the default for existing internal callers and smoke clients.
 export const CODEX_LIVE_MODELS = [CODEX_LIVE_MODEL, "gpt-live-1.2-codex"] as const;
 export type CodexLiveModel = (typeof CODEX_LIVE_MODELS)[number];
+/** Account discovery does not report these models, so listings add them by default. */
+export const CODEX_LIVE_DEFAULT_ROWS = [
+  { id: CODEX_LIVE_MODELS[0], name: "GPT Live 1.1" },
+  { id: CODEX_LIVE_MODELS[1], name: "GPT Live 1.2" },
+] as const;
 const targets = CODEX_LIVE_MODELS.map(
   (model) =>
     ({

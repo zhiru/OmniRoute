@@ -18,6 +18,7 @@ import {
 } from "./catalogSyncedCoverage";
 import { buildSyncedCapabilities, mergeSyncedCapabilities } from "./syncedCapabilities";
 import {
+  CODEX_LIVE_DEFAULT_ROWS,
   CODEX_LIVE_ENDPOINT,
   type CodexLiveTarget,
   CODEX_LIVE_SIGNALING_ENDPOINT,
@@ -488,7 +489,6 @@ function getQoderImageEligibility(
 
 function getCodexLiveConnectionIds(
   connections: Awaited<ReturnType<typeof loadCatalogConnections>>["connections"],
-  explicitlyConfigured: boolean,
   target: CodexLiveTarget,
   byConnection: Awaited<ReturnType<typeof getSyncedAvailableModelsByConnection>>
 ): Set<string> {
@@ -500,10 +500,9 @@ function getCodexLiveConnectionIds(
         model.supportedInApi !== false && resolveCodexLiveModel("codex", model.id)?.id === target.id
     )
   );
-  // A positive account catalog narrows admission; a manual model can be
-  // listed when no active account reports membership for this separate service.
-  const candidates =
-    !advertising.length && explicitlyConfigured ? codexOAuthConnections : advertising;
+  // A positive account catalog narrows admission. Otherwise every eligible account is
+  // listed, because discovery does not report this separate service.
+  const candidates = advertising.length ? advertising : codexOAuthConnections;
   return new Set(
     candidates
       .filter(
@@ -2114,9 +2113,22 @@ async function prepareCatalogBuild(
     shouldHideByExposure,
   });
 
-  // Add custom models (user-defined)
+  // Add custom models (user-defined). Codex Live rows go through the same visibility checks.
   try {
-    for (const [providerId, rawProviderCustomModels] of Object.entries(customModelsMap)) {
+    const customCodexModels = Array.isArray(customModelsMap.codex) ? customModelsMap.codex : [];
+    const listedCustomModels = {
+      ...customModelsMap,
+      codex: [
+        ...customCodexModels,
+        ...CODEX_LIVE_DEFAULT_ROWS.filter(
+          ({ id }) =>
+            !customCodexModels.some(
+              (model) => resolveCodexLiveModel("codex", model?.id)?.model === id
+            )
+        ),
+      ],
+    };
+    for (const [providerId, rawProviderCustomModels] of Object.entries(listedCustomModels)) {
       await maybeYieldCatalogBuild();
       // Curated providers publish no upstream catalog, but an operator-added id is a
       // local decision: it must reach /v1/models or it is unusable for routing (#18018).
@@ -2624,12 +2636,7 @@ async function prepareCatalogBuild(
       liveSnapshot = await getSyncedAvailableModelsByConnection("codex").catch(() => null);
     const ids =
       liveSnapshot &&
-      getCodexLiveConnectionIds(
-        getConnectionsForProvider("codex", "cx"),
-        row.custom === true,
-        target,
-        liveSnapshot
-      );
+      getCodexLiveConnectionIds(getConnectionsForProvider("codex", "cx"), target, liveSnapshot);
     if (ids?.size) codexLiveConnectionIds.set(target.id, ids);
     else models.splice(index, 1);
   }

@@ -31,7 +31,10 @@ import {
   providerLacksModelListing,
   providerUsesCuratedModelsOnly,
 } from "@/lib/providers/modelListingCapability";
-import { mergeProviderModelListing } from "@/lib/providers/mergeProviderModelListing";
+import {
+  mergeProviderModelListing,
+  withDefaultCodexLiveRows,
+} from "@/lib/providers/mergeProviderModelListing";
 import { normalizeModelCatalogSource } from "@/shared/utils/modelCatalogSearch";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { extractApiErrorMessage } from "@/shared/http/apiErrorMessage";
@@ -365,7 +368,7 @@ function ProviderDetail({ providerId }: { providerId: string }) {
   // Use the server's active-catalog authority decision for display and Test All.
   // Registry entries supply metadata/fallback; operator custom models remain.
   const models = useMemo(() => {
-    return mergeProviderModelListing({
+    const merged = mergeProviderModelListing({
       providerId,
       registryModels,
       syncedModels: syncedAvailableModels,
@@ -379,6 +382,7 @@ function ProviderDetail({ providerId }: { providerId: string }) {
       })),
       usesCuratedModelsOnly,
     });
+    return withDefaultCodexLiveRows(providerId, merged);
   }, [
     providerId,
     registryModels,
