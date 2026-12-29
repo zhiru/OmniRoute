@@ -1,5 +1,6 @@
 "use client";
 
+import { isCodexLiveModel } from "@omniroute/open-sse/config/codexLiveRegistry.ts";
 import {
   CollectionViewControls,
   CollectionPagination,
@@ -553,7 +554,8 @@ export default function ProviderModelsSection({
   const hiddenFilteredCount = filteredModels.filter((m) => m.isHidden).length;
   const visibleFilteredCount = filteredModels.length - hiddenFilteredCount;
   const testAllTargets = filteredModels
-    .filter((m) => !m.isHidden)
+    // Voice models have no text route to probe; a failed probe could auto-hide them.
+    .filter((m) => !m.isHidden && !isCodexLiveModel(providerId, m.id))
     .map((m) => ({ modelId: m.id, fullModel: `${providerDisplayAlias}/${m.id}` }));
 
   return (

@@ -23,7 +23,7 @@ const { resetDbInstance } = await import("../../src/lib/db/core.ts");
 const { createProviderConnection, updateProviderConnection } =
   await import("../../src/lib/db/providers.ts");
 const { createApiKey, updateApiKeyPermissions } = await import("../../src/lib/db/apiKeys.ts");
-const { addCustomModel, replaceSyncedAvailableModelsForConnection } =
+const { addCustomModel, mergeModelCompatOverride, replaceSyncedAvailableModelsForConnection } =
   await import("../../src/lib/db/models.ts");
 const { normalizeCodexModelsResponse, normalizeCodexGithubCatalogResponse } =
   await import("../../src/app/api/providers/[id]/models/discovery/codex.ts");
@@ -31,6 +31,8 @@ const { normalizeDiscoveredModels } =
   await import("../../src/lib/providerModels/modelDiscovery.ts");
 const { getRequestedModelEndpointMismatch } =
   await import("../../src/lib/providerModels/modelEndpointGuard.ts");
+const { withDefaultCodexLiveRows } =
+  await import("../../src/lib/providers/mergeProviderModelListing.ts");
 const { handleChat } = await import("../../src/sse/handlers/chat.ts");
 const { getUnifiedModelsResponse } = await import("../../src/app/api/v1/models/catalog.ts");
 const { GET: getDashboardCatalog } = await import("../../src/app/api/models/catalog/route.ts");
@@ -121,7 +123,7 @@ async function liveRows(key?: string, prefix = "alias"): Promise<CatalogRow[]> {
   return body.data.filter((model) => CODEX_LIVE_MODELS.some((id) => model.id.endsWith(id)));
 }
 
-test("publishes the canonical signaling descriptor only for known or explicitly configured accounts", async (t) => {
+test("lists both Live versions by default and narrows each one to the accounts that advertise it", async (t) => {
   t.mock.method(aiHordeImageCatalog, "ensureFresh", async () => {});
   const makeConnection = (name: string, authMethod?: string) =>
     createProviderConnection({
@@ -139,8 +141,12 @@ test("publishes the canonical signaling descriptor only for known or explicitly 
   assert.ok(secondary?.id);
 
   const text = { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", source: "imported" };
+  const next = "gpt-live-1.2-codex";
   await replaceSyncedAvailableModelsForConnection("codex", secondary.id, [text]);
-  assert.deepEqual(await liveRows(), []);
+  const liveIds = async (key?: string) => (await liveRows(key)).map((row) => row.id).sort();
+  const nextId = "codex/" + next;
+  const both = [CODEX_LIVE_MODEL_ID, nextId];
+  assert.deepEqual(await liveIds(), both);
 
   await replaceSyncedAvailableModelsForConnection("codex", primary.id, [
     text,
@@ -154,32 +160,26 @@ test("publishes the canonical signaling descriptor only for known or explicitly 
 
   for (const prefix of ["alias", "canonical", "both"]) {
     const rows = await liveRows(undefined, prefix);
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].id, CODEX_LIVE_MODEL_ID);
-    assert.equal(rows[0].type, "realtime");
-    assert.equal(rows[0].api_format, CODEX_LIVE_ENDPOINT);
-    assert.deepEqual(rows[0].supported_endpoints, [CODEX_LIVE_ENDPOINT]);
-    assert.deepEqual(rows[0].endpoint, CODEX_LIVE_SIGNALING_ENDPOINT);
+    assert.deepEqual(rows.map((row) => row.id).sort(), both);
+    for (const row of rows) {
+      assert.equal(row.type, "realtime");
+      assert.equal(row.api_format, CODEX_LIVE_ENDPOINT);
+      assert.deepEqual(row.supported_endpoints, [CODEX_LIVE_ENDPOINT]);
+      assert.deepEqual(row.endpoint, CODEX_LIVE_SIGNALING_ENDPOINT);
+    }
   }
 
   const accountKey = await createApiKey("wrong account", "machine", [], {
     allowedConnections: [secondary.id],
   });
-  assert.deepEqual(await liveRows(accountKey.key), []);
+  assert.deepEqual(await liveIds(accountKey.key), [nextId]);
 
-  const next = "gpt-live-1.2-codex";
   await replaceSyncedAvailableModelsForConnection("codex", secondary.id, [
     text,
     { ...text, id: next, name: "Live 1.2" },
   ]);
-  assert.deepEqual((await liveRows()).map((row) => row.id).sort(), [
-    CODEX_LIVE_MODEL_ID,
-    "codex/" + next,
-  ]);
-  assert.deepEqual(
-    (await liveRows(accountKey.key)).map((row) => row.id),
-    ["codex/" + next]
-  );
+  assert.deepEqual(await liveIds(), both);
+  assert.deepEqual(await liveIds(accountKey.key), [nextId]);
   await updateApiKeyPermissions(accountKey.id, { blockedModels: ["codex/" + next] });
   assert.deepEqual(await liveRows(accountKey.key), []);
   await replaceSyncedAvailableModelsForConnection("codex", secondary.id, [text]);
@@ -190,33 +190,43 @@ test("publishes the canonical signaling descriptor only for known or explicitly 
   await updateApiKeyPermissions(allowedKey.id, { allowedEndpoints: ["chat"] });
   assert.deepEqual(await liveRows(allowedKey.key), []);
   await updateApiKeyPermissions(allowedKey.id, { allowedEndpoints: ["realtime"] });
-  assert.equal((await liveRows(allowedKey.key)).length, 1);
+  assert.deepEqual(await liveIds(allowedKey.key), both);
   await updateApiKeyPermissions(allowedKey.id, { allowedEndpoints: ["chat"] });
   assert.deepEqual(await liveRows(allowedKey.key), []);
   await updateApiKeyPermissions(allowedKey.id, { allowedEndpoints: ["realtime"] });
   await updateApiKeyPermissions(allowedKey.id, { blockedModels: [CODEX_LIVE_MODEL_ID] });
-  assert.deepEqual(await liveRows(allowedKey.key), []);
+  assert.deepEqual(await liveIds(allowedKey.key), [nextId]);
 
   await updateProviderConnection(primary.id, {
-    providerSpecificData: { excludedModels: [CODEX_LIVE_MODEL_ID] },
+    providerSpecificData: {
+      chatgptAccountId: "advertising",
+      excludedModels: [CODEX_LIVE_MODEL_ID],
+    },
   });
-  assert.deepEqual(await liveRows(), []);
+  assert.deepEqual(await liveIds(), [nextId]);
   await updateProviderConnection(primary.id, { isActive: false });
-  assert.deepEqual(await liveRows(), []);
+  assert.deepEqual(await liveIds(), both);
 
   const pat = await makeConnection("pat", "personal_access_token");
   assert.ok(pat?.id);
   await replaceSyncedAvailableModelsForConnection("codex", pat.id, [
     { ...text, id: CODEX_LIVE_MODEL },
   ]);
-  assert.deepEqual(await liveRows(), []);
+  assert.deepEqual(await liveIds(), both);
+
+  mergeModelCompatOverride("codex", CODEX_LIVE_MODEL, { isHidden: true });
+  assert.deepEqual(await liveIds(), [nextId]);
+  mergeModelCompatOverride("codex", CODEX_LIVE_MODEL, { isHidden: false });
+  assert.deepEqual(await liveIds(), both);
 
   await addCustomModel("codex", CODEX_LIVE_MODEL, "Native Codex Live (configured)");
   const patKey = await createApiKey("PAT only", "machine", [], {
     allowedConnections: [pat.id],
   });
   assert.deepEqual(await liveRows(patKey.key), []);
-  const [custom] = await liveRows();
+  const custom = (await liveRows()).find((row) => row.id === CODEX_LIVE_MODEL_ID);
+  assert.ok(custom);
+  assert.equal(custom.name, "Native Codex Live (configured)");
   assert.equal(custom.id, CODEX_LIVE_MODEL_ID);
   assert.deepEqual(custom.endpoint, CODEX_LIVE_SIGNALING_ENDPOINT);
   assert.equal(custom.custom, true);
@@ -246,4 +256,17 @@ test("discovery keeps both Live versions separate and never offers them for text
       (await getRequestedModelEndpointMismatch(id, "chat"))?.includes("?model=codex/" + next)
     );
   }
+});
+
+test("the Codex provider page lists both Live versions once and leaves other providers alone", () => {
+  const discovered = { id: CODEX_LIVE_MODEL, name: "Discovered", source: "imported" };
+  const text = { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", source: "imported" };
+  assert.deepEqual(
+    withDefaultCodexLiveRows("codex", [text]).map(({ id }) => id),
+    [...CODEX_LIVE_MODELS, text.id]
+  );
+  const rows = withDefaultCodexLiveRows("codex", [discovered, text]);
+  assert.equal(rows.length, 3);
+  assert.equal(rows.find(({ id }) => id === CODEX_LIVE_MODEL)?.name, "Discovered");
+  assert.deepEqual(withDefaultCodexLiveRows("openai", [text]), [text]);
 });
