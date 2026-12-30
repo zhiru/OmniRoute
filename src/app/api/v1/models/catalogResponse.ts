@@ -22,7 +22,7 @@ import {
 } from "@omniroute/open-sse/utils/ccDiscoveryAliases";
 import {
   CODEX_LIVE_ENDPOINT,
-  isCanonicalCodexLiveId,
+  resolveCodexLiveModel,
 } from "@omniroute/open-sse/config/codexLiveRegistry";
 import { isResolvableBuiltinAutoId } from "@omniroute/open-sse/services/autoCombo/builtinCatalog";
 import {
@@ -432,11 +432,18 @@ export async function applyCatalogPostFilters(
     trackAppendedEffortRows(finalModels, beforeSyncedEffortVariants.length, generatedEffortRows);
   }
 
-  // Codex signaling accepts one canonical query id per version, even when the
-  // generic discovery passes generated mirrors that inherit the metadata.
-  finalModels = finalModels.filter(
-    (model) => model.api_format !== CODEX_LIVE_ENDPOINT || isCanonicalCodexLiveId(model.id)
-  );
+  // Drop generated mirrors that inherit the Live metadata, then list each authorized
+  // version under cx/ too. Signaling authorizes both prefixes against the codex/ id.
+  finalModels = finalModels.flatMap((model) => {
+    if (model.api_format !== CODEX_LIVE_ENDPOINT) return [model];
+    const live = resolveCodexLiveModel("codex", String(model.id));
+    if (!live || model.id !== live.id) return [];
+    if (ctx.prefixMode === "canonical") return [model];
+    return [
+      { ...model, id: live.alias },
+      { ...model, parent: live.alias },
+    ];
+  });
 
   await yieldTurn();
 

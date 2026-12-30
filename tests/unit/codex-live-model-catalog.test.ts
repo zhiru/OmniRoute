@@ -120,7 +120,25 @@ async function liveRows(key?: string, prefix = "alias"): Promise<CatalogRow[]> {
     ),
     false
   );
-  return body.data.filter((model) => CODEX_LIVE_MODELS.some((id) => model.id.endsWith(id)));
+  const live = body.data.filter((model) => CODEX_LIVE_MODELS.some((id) => model.id.endsWith(id)));
+  const canonical = live.filter((model) => model.id.startsWith("codex/"));
+  // Every visible version is also listed under cx/, with the same metadata.
+  assert.deepEqual(
+    live.filter((model) => !canonical.includes(model)),
+    prefix === "canonical"
+      ? []
+      : canonical.map((model) => ({
+          ...model,
+          id: model.id.replace("codex/", "cx/"),
+          // Two rows with one display name get their prefix in the name (#4516).
+          name: String(model.name).replace("codex/", "cx/"),
+          parent: null,
+        }))
+  );
+  for (const model of canonical) {
+    assert.equal(model.parent, prefix === "canonical" ? null : model.id.replace("codex/", "cx/"));
+  }
+  return canonical;
 }
 
 test("lists both Live versions by default and narrows each one to the accounts that advertise it", async (t) => {
@@ -226,7 +244,7 @@ test("lists both Live versions by default and narrows each one to the accounts t
   assert.deepEqual(await liveRows(patKey.key), []);
   const custom = (await liveRows()).find((row) => row.id === CODEX_LIVE_MODEL_ID);
   assert.ok(custom);
-  assert.equal(custom.name, "Native Codex Live (configured)");
+  assert.equal(custom.name, "codex/Native Codex Live (configured)");
   assert.equal(custom.id, CODEX_LIVE_MODEL_ID);
   assert.deepEqual(custom.endpoint, CODEX_LIVE_SIGNALING_ENDPOINT);
   assert.equal(custom.custom, true);
