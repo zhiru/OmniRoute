@@ -130,3 +130,16 @@ describe("Codex catalog page size", () => {
     cleanup();
   });
 });
+
+describe("Codex voice models", () => {
+  it("lists GPT Live, which belongs to neither the chat list nor a service group", () => {
+    const props = fixture();
+    props.models = [
+      { id: "gpt-6.1-sol" },
+      { id: "gpt-live-1.2-codex", supportedEndpoints: ["realtime"] },
+    ] as ProviderModelsSectionProps["models"];
+    act(() => root.render(<ProviderModelsSection {...props} />));
+    const rows = [...el.querySelectorAll("[data-model-row]")].map((row) => row.textContent);
+    expect(rows).toEqual(["gpt-6.1-sol", "gpt-live-1.2-codex"]);
+  });
+});
